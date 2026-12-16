@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="sendaAura" cx="50%" cy="62%" r="62%">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.7" />
+      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#050507" stop-opacity="1" />
+    </radialGradient>
+    <linearGradient id="sendaMark" x1="20%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#F2A388" />
+      <stop offset="100%" stop-color="#E07A5B" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="#050507" />
+  <rect width="512" height="512" rx="118" fill="url(#sendaAura)" />
+  <!-- Tilted double-petal heart sprout + dot inspired by reference -->
+  <path
+    d="M174 334c22-52 34-84 18-114-24-44-68-42-80-14-14 32 16 74 62 128z"
+    fill="url(#sendaMark)"
+    transform="translate(54,-12) rotate(-8 220 260)"
+  />
+  <path
+    d="M180 330c44-28 96-54 114-92 14-30-8-64-42-58-34 6-54 48-72 150z"
+    fill="#F7E3D8"
+    transform="translate(54,-12) rotate(-8 220 260)"
+  />
+  <circle cx="294" cy="356" r="34" fill="url(#sendaMark)" />
+</svg>

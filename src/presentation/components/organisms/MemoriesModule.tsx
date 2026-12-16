@@ -1,0 +1,1053 @@
+'use client';
+
+import { AnimatePresence, motion } from 'motion/react';
+import type { CSSProperties } from 'react';
+import { useMemo, useState } from 'react';
+import { isMemoryInUnlockedRecap } from '@/application/couple-use-cases';
+import type {
+  CoupleWorkspaceSnapshot,
+  Memory,
+  MemoryTag,
+  SharedTrack,
+} from '@/domain/entities';
+import type { MusicSearchResult } from '@/domain/repositories';
+import { ITunesMusicGateway } from '@/infrastructure/music/itunes-music-gateway';
+import { uploadCoupleImage } from '@/infrastructure/supabase/storage-uploader';
+import type { CoupleWorkspaceActions } from '@/presentation/hooks/useCoupleWorkspace';
+import { BottomSheet } from '@/presentation/components/atoms/BottomSheet';
+import {
+  CustomSelect,
+  type CustomSelectOption,
+} from '@/presentation/components/atoms/CustomSelect';
+import { GlassCard } from '@/presentation/components/atoms/GlassCard';
+import { MediaImage } from '@/presentation/components/atoms/MediaImage';
+import { PillButton } from '@/presentation/components/atoms/PillButton';
+import { Spinner } from '@/presentation/components/atoms/Spinner';
+import { Folder3DCard } from '@/presentation/components/molecules/Folder3DCard';
+import { TrackPreviewPlayer } from '@/presentation/components/molecules/TrackPreviewPlayer';
+
+type SubView = 'memories' | 'notes' | 'music';
+
+const TAG_FILTERS: ReadonlyArray<{
+  readonly id: 'all' | MemoryTag;
+  readonly label: string;
+}> = [
+  { id: 'all', label: 'Todos' },
+  { id: 'comienzo', label: 'Comienzo' },
+  { id: 'viaje', label: 'Viajes' },
+  { id: 'cotidiano', label: 'Cotidiano' },
+  { id: 'especial', label: 'Especial' },
+];
+
+const MEMORY_TAG_OPTIONS: readonly CustomSelectOption[] = [
+  { value: 'especial', label: 'Especial' },
+  { value: 'viaje', label: 'Viaje' },
+  { value: 'cotidiano', label: 'Cotidiano' },
+  { value: 'comienzo', label: 'Comienzo' },
+];
+
+const MOOD_COLORS: ReadonlyArray<{
+  readonly hex: string;
+  readonly label: string;
+}> = [
+  { hex: '#F2A388', label: 'Durazno' },
+  { hex: '#7C6EF6', label: 'Violeta' },
+  { hex: '#E8B168', label: 'Dorado' },
+  { hex: '#64B5F6', label: 'Cielo' },
+  { hex: '#F48FB1', label: 'Rosa' },
+];
+
+const NOTE_CARD_COLORS: ReadonlyArray<{
+  readonly hex: string;
+  readonly label: string;
+}> = [
+  { hex: '#211D2E', label: 'Violeta' },
+  { hex: '#2A1E1B', label: 'Durazno' },
+  { hex: '#1B2620', label: 'Salvia' },
+  { hex: '#282218', label: 'Ámbar' },
+  { hex: '#291C24', label: 'Rosa' },
+];
+
+interface MemoriesModuleProps {
+  readonly workspace: CoupleWorkspaceSnapshot;
+  readonly actions: CoupleWorkspaceActions;
+  readonly initialSubView?: SubView;
+  readonly onOpenWrappedAtFan: () => void;
+}
+
+/**
+ * M4.0–M4.3 Shared Memories (BottomSheets, Stagger Motion, Storage Upload, CustomSelects).
+ */
+export function MemoriesModule({
+  workspace,
+  actions,
+  initialSubView = 'memories',
+  onOpenWrappedAtFan,
+}: MemoriesModuleProps) {
+  const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
+  const [subView, setSubView] = useState<SubView>(initialSubView);
+  const [tagFilter, setTagFilter] = useState<'all' | MemoryTag>('all');
+  const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null);
+
+  // BottomSheets
+  const [showActionSheet, setShowActionSheet] = useState(false);
+  const [showAlbumSheet, setShowAlbumSheet] = useState(false);
+  const [showMemorySheet, setShowMemorySheet] = useState(false);
+  const [showNoteSheet, setShowNoteSheet] = useState(false);
+
+  // Loaders & feedback
+  const [isSavingAlbum, setIsSavingAlbum] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isSavingMemory, setIsSavingMemory] = useState(false);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [dedicatingId, setDedicatingId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Create Album form
+  const [albumTitle, setAlbumTitle] = useState('');
+  const [albumSubtitle, setAlbumSubtitle] = useState('');
+
+  // Add Memory form (1 photo per memory)
+  const [memTitle, setMemTitle] = useState('');
+  const [memStory, setMemStory] = useState('');
+  const [memLocation, setMemLocation] = useState('');
+  const [memDate, setMemDate] = useState(todayIso);
+  const [memTag, setMemTag] = useState<MemoryTag>('especial');
+  const [memAlbumId, setMemAlbumId] = useState<string>(
+    workspace.albums[0]?.id ?? '',
+  );
+  const [memMoodColor, setMemMoodColor] = useState('#F2A388');
+  const [memPhotoUrl, setMemPhotoUrl] = useState<string | null>(null);
+
+  // Notes form (M4.2)
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteColor, setNoteColor] = useState(NOTE_CARD_COLORS[0].hex);
+  const [noteContent, setNoteContent] = useState('');
+  const [pinNote, setPinNote] = useState(true);
+  const [unlockDate, setUnlockDate] = useState('');
+
+  // Music search (M4.3)
+  const musicGateway = useMemo(() => new ITunesMusicGateway(), []);
+  const [musicQuery, setMusicQuery] = useState('');
+  const [musicResults, setMusicResults] = useState<readonly MusicSearchResult[]>(
+    [],
+  );
+  const [isSearchingMusic, setIsSearchingMusic] = useState(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
+  const [dedicationNote, setDedicationNote] = useState('');
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 2400);
+  };
+
+  const albumSelectOptions = useMemo<readonly CustomSelectOption[]>(
+    () => [
+      { value: '', label: 'Sin álbum específico' },
+      ...workspace.albums.map((alb) => ({
+        value: alb.id,
+        label: alb.title,
+        hint: `${alb.itemCount} fotos`,
+      })),
+    ],
+    [workspace.albums],
+  );
+
+  const filteredMemories = useMemo(() => {
+    return workspace.memories.filter((item) => {
+      const matchesTag = tagFilter === 'all' || item.tag === tagFilter;
+      const matchesAlbum = !selectedAlbumId || item.albumId === selectedAlbumId;
+      return matchesTag && matchesAlbum;
+    });
+  }, [selectedAlbumId, tagFilter, workspace.memories]);
+
+  const selectedAlbum = useMemo(
+    () => workspace.albums.find((a) => a.id === selectedAlbumId) ?? null,
+    [selectedAlbumId, workspace.albums],
+  );
+
+  const handleSinglePhotoUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    setIsUploadingPhoto(true);
+    setUploadError(null);
+    try {
+      const uploadedUrl = await uploadCoupleImage({
+        file,
+        coupleSpaceId: workspace.space.id,
+        folder: 'memories',
+      });
+      setMemPhotoUrl(uploadedUrl);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'No se pudo subir la foto.',
+      );
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
+  const handleCreateAlbum = async () => {
+    if (!albumTitle.trim() || isSavingAlbum) {
+      return;
+    }
+    setIsSavingAlbum(true);
+    try {
+      await actions.createAlbum({
+        title: albumTitle,
+        subtitle: albumSubtitle || undefined,
+      });
+      setAlbumTitle('');
+      setAlbumSubtitle('');
+      setShowAlbumSheet(false);
+      showToast('✓ Álbum creado');
+    } finally {
+      setIsSavingAlbum(false);
+    }
+  };
+
+  const handleCreateMemory = async () => {
+    if (!memTitle.trim() || !memPhotoUrl || isSavingMemory) {
+      return;
+    }
+    setIsSavingMemory(true);
+    try {
+      await actions.addMemory({
+        albumId: memAlbumId || undefined,
+        title: memTitle.trim(),
+        story: memStory.trim() || 'Un momento guardado para su historia.',
+        photoUrl: memPhotoUrl,
+        tag: memTag,
+        moodColor: memMoodColor,
+        location: memLocation.trim() || undefined,
+        memoryDate: memDate || todayIso,
+        isFavorite: true,
+      });
+      setMemTitle('');
+      setMemStory('');
+      setMemLocation('');
+      setMemPhotoUrl(null);
+      setShowMemorySheet(false);
+      showToast('✓ Recuerdo guardado');
+    } finally {
+      setIsSavingMemory(false);
+    }
+  };
+
+  const handleCreateNote = async () => {
+    if (!noteContent.trim() || isSavingNote) {
+      return;
+    }
+    setIsSavingNote(true);
+    try {
+      await actions.addNote({
+        title: noteTitle.trim() || undefined,
+        cardColor: noteColor,
+        content: noteContent,
+        isPinned: pinNote,
+        unlockAt: unlockDate ? new Date(unlockDate).toISOString() : undefined,
+      });
+      setNoteTitle('');
+      setNoteContent('');
+      setUnlockDate('');
+      setShowNoteSheet(false);
+      showToast('✓ Nota guardada');
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleSearchMusic = async () => {
+    if (!musicQuery.trim()) {
+      return;
+    }
+    setIsSearchingMusic(true);
+    setMusicError(null);
+    try {
+      const results = await musicGateway.searchTracks(musicQuery);
+      setMusicResults(results);
+      if (results.length === 0) {
+        setMusicError('No encontramos canciones con ese nombre.');
+      }
+    } catch {
+      setMusicError('Error al buscar en iTunes. Verifica tu conexión.');
+    } finally {
+      setIsSearchingMusic(false);
+    }
+  };
+
+  const handleDedicateTrack = async (track: MusicSearchResult) => {
+    setDedicatingId(track.externalId);
+    try {
+      const payload: Omit<
+        SharedTrack,
+        'id' | 'coupleSpaceId' | 'createdAt' | 'dedicatedByName'
+      > = {
+        trackName: track.trackName,
+        artistName: track.artistName,
+        artworkUrl: track.artworkUrl,
+        previewUrl: track.previewUrl,
+        appleMusicUrl: track.appleMusicUrl,
+        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(
+          `${track.trackName} ${track.artistName}`,
+        )}`,
+        dedicationNote: dedicationNote.trim() || undefined,
+      };
+      await actions.addSharedTrack(payload);
+      setMusicResults([]);
+      setMusicQuery('');
+      setDedicationNote('');
+      showToast('✓ Canción dedicada');
+    } finally {
+      setDedicatingId(null);
+    }
+  };
+
+  return (
+    <section className="animate-chapter-enter space-y-5">
+      {/* Clean Header: Title + single "+" Action Sheet trigger */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-3xl font-bold tracking-tight">
+          {subView === 'memories'
+            ? 'Recuerdos'
+            : subView === 'notes'
+              ? 'Notas'
+              : 'Música'}
+        </h2>
+
+        <button
+          type="button"
+          onClick={() => setShowActionSheet(true)}
+          aria-label="Crear nuevo elemento"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+        >
+          +
+        </button>
+      </div>
+
+      {toastMessage && (
+        <div className="animate-chapter-enter rounded-full border border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-center text-xs font-medium text-emerald-300">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Full-width Segmented Control */}
+      <div className="grid grid-cols-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
+        {(
+          [
+            { id: 'memories', label: 'Fotos' },
+            { id: 'notes', label: 'Notas' },
+            { id: 'music', label: 'Música' },
+          ] as const
+        ).map((tab) => {
+          const active = subView === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSubView(tab.id)}
+              className={`relative rounded-full py-2 font-medium transition-colors ${
+                active
+                  ? 'font-semibold text-[var(--cta-ink)]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="memories-tab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-full bg-[var(--cta-bg)]"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {subView === 'memories' && (
+        <div key="tab-memories" className="animate-chapter-enter space-y-5">
+          {/* Álbumes */}
+          <div className="space-y-2.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
+              ÁLBUMES
+            </p>
+            {workspace.albums.length > 0 ? (
+              <div className="flex gap-3 overflow-x-auto pb-2">
+                {workspace.albums.map((album) => (
+                  <Folder3DCard
+                    key={album.id}
+                    album={album}
+                    isSelected={selectedAlbumId === album.id}
+                    onSelect={(clicked) =>
+                      setSelectedAlbumId((prev) =>
+                        prev === clicked.id ? null : clicked.id,
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            ) : (
+              <GlassCard className="flex items-center justify-between p-4">
+                <div>
+                  <p className="text-sm font-semibold">Crea su primer álbum</p>
+                  <p className="text-xs text-[var(--ink-secondary)]">
+                    Agrupa viajes, citas o momentos especiales.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAlbumSheet(true)}
+                  className="rounded-full bg-[var(--cta-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cta-ink)]"
+                >
+                  + Álbum
+                </button>
+              </GlassCard>
+            )}
+          </div>
+
+          {selectedAlbum && (
+            <div className="flex items-center justify-between rounded-2xl border border-[var(--aura-accent)]/40 bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
+              <span>
+                Álbum: <strong>{selectedAlbum.title}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedAlbumId(null)}
+                className="text-[var(--aura-accent)]"
+              >
+                Ver todos ✕
+              </button>
+            </div>
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {TAG_FILTERS.map((tag) => (
+              <button
+                key={tag.id}
+                type="button"
+                onClick={() => setTagFilter(tag.id)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
+                  tagFilter === tag.id
+                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
+                    : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]'
+                }`}
+              >
+                {tag.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredMemories.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3">
+              {filteredMemories.map((memory, idx) => (
+                <motion.button
+                  key={memory.id}
+                  type="button"
+                  layoutId={`memory-card-${memory.id}`}
+                  onClick={() => setSelectedMemory(memory)}
+                  style={{ '--stagger': idx } as CSSProperties}
+                  whileTap={{ scale: 0.97 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                  className="animate-stagger-item group relative h-44 overflow-hidden rounded-[20px] border border-[var(--border-subtle)] text-left"
+                >
+                  <motion.div
+                    layoutId={`memory-photo-${memory.id}`}
+                    className="relative h-full w-full"
+                  >
+                    <MediaImage
+                      src={memory.photoUrl}
+                      alt={memory.title}
+                      className="transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </motion.div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 p-3">
+                    <p className="truncate text-xs font-semibold text-white">
+                      {memory.title}
+                    </p>
+                    <p className="truncate font-mono text-[10px] text-white/70">
+                      {memory.location ?? memory.memoryDate}
+                    </p>
+                  </div>
+                </motion.button>
+              ))}
+            </div>
+          ) : (
+            <GlassCard className="space-y-3 p-6 text-center">
+              <p className="text-sm font-semibold">Aún no hay recuerdos aquí</p>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Sube su primera foto para empezar a llenar su Wrapped anual.
+              </p>
+              <PillButton onClick={() => setShowMemorySheet(true)}>
+                + Subir primer recuerdo
+              </PillButton>
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {subView === 'notes' && (
+        <div key="tab-notes" className="animate-chapter-enter space-y-4">
+          {workspace.notes.length > 0 ? (
+            <div className="columns-2 gap-3 space-y-3">
+              {workspace.notes.map((note, idx) => {
+                const isFutureLocked =
+                  Boolean(note.unlockAt) &&
+                  (note.unlockAt ?? '').slice(0, 10) > todayIso;
+                const bgTint =
+                  note.cardColor ??
+                  NOTE_CARD_COLORS[idx % NOTE_CARD_COLORS.length].hex;
+
+                return (
+                  <div
+                    key={note.id}
+                    style={
+                      {
+                        '--stagger': idx,
+                        backgroundColor: bgTint,
+                      } as CSSProperties
+                    }
+                    className="animate-stagger-item break-inside-avoid space-y-2.5 rounded-[20px] border border-white/10 p-4"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--aura-accent)]">
+                        {note.isPinned
+                          ? `Fijada · ${note.authorName}`
+                          : isFutureLocked
+                            ? 'Programada'
+                            : note.authorName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void actions.togglePinNote(note.id)}
+                        className="shrink-0 text-[10px] text-[var(--ink-secondary)] hover:text-white"
+                      >
+                        {note.isPinned ? 'Desfijar' : 'Fijar'}
+                      </button>
+                    </div>
+
+                    {note.title && !isFutureLocked && (
+                      <h3 className="text-sm font-bold leading-snug text-white">
+                        {note.title}
+                      </h3>
+                    )}
+
+                    <p className="whitespace-pre-line text-xs leading-relaxed text-white/85">
+                      {isFutureLocked
+                        ? `Se desbloquea el ${note.unlockAt?.slice(0, 10)}`
+                        : note.content}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <GlassCard className="space-y-3 p-6 text-center">
+              <p className="text-sm font-semibold">Sin notas todavía</p>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Deja una nota fijada en Inicio o una carta para el futuro.
+              </p>
+              <PillButton onClick={() => setShowNoteSheet(true)}>
+                + Escribir primera nota
+              </PillButton>
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {subView === 'music' && (
+        <div key="tab-music" className="animate-chapter-enter space-y-4">
+          <GlassCard className="space-y-3 p-4">
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
+              BUSCAR CANCIÓN (PREVIEW 30S + DEEP LINKS)
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={musicQuery}
+                onChange={(e) => setMusicQuery(e.target.value)}
+                placeholder="Ej. Golden Hour JVKE..."
+                className="flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm outline-none"
+              />
+              <PillButton
+                disabled={isSearchingMusic}
+                onClick={() => void handleSearchMusic()}
+              >
+                {isSearchingMusic ? <Spinner /> : 'Buscar'}
+              </PillButton>
+            </div>
+            <input
+              type="text"
+              value={dedicationNote}
+              onChange={(e) => setDedicationNote(e.target.value)}
+              placeholder="Dedicatoria opcional..."
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs outline-none"
+            />
+            {musicError && (
+              <p className="text-xs text-rose-400">{musicError}</p>
+            )}
+
+            {musicResults.length > 0 && (
+              <div className="space-y-2 pt-1">
+                {musicResults.map((item) => {
+                  const isBusy = dedicatingId === item.externalId;
+                  return (
+                    <div
+                      key={item.externalId}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5"
+                    >
+                      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl">
+                        <MediaImage src={item.artworkUrl} alt={item.trackName} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold">
+                          {item.trackName}
+                        </p>
+                        <p className="truncate text-[11px] text-[var(--ink-secondary)]">
+                          {item.artistName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDedicateTrack(item)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--cta-bg)] px-3 py-1 text-[11px] font-semibold text-[var(--cta-ink)] disabled:opacity-50"
+                      >
+                        {isBusy ? <Spinner className="h-3 w-3" /> : 'Dedicar'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </GlassCard>
+
+          {workspace.sharedTracks.length > 0 ? (
+            <div className="space-y-3">
+              {workspace.sharedTracks.map((track) => (
+                <TrackPreviewPlayer
+                  key={track.id}
+                  track={track}
+                  preferredApp={workspace.profile.preferredMusicApp}
+                />
+              ))}
+            </div>
+          ) : (
+            <GlassCard className="p-5 text-center">
+              <p className="text-sm font-semibold">Sin canciones dedicadas aún</p>
+              <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                Busca arriba su canción favorita para escuchar 30s aquí mismo.
+              </p>
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {/* BottomSheet: Action Sheet Menu (+) */}
+      <BottomSheet
+        isOpen={showActionSheet}
+        title="Agregar a su espacio"
+        onClose={() => setShowActionSheet(false)}
+      >
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowActionSheet(false);
+              setSubView('memories');
+              setShowMemorySheet(true);
+            }}
+            className="flex w-full items-center justify-between rounded-2xl bg-[var(--bg-elevated)] px-4 py-3.5 text-left text-sm font-medium transition-transform active:scale-[0.98]"
+          >
+            <span>Nuevo recuerdo (1 foto)</span>
+            <span className="text-xs text-[var(--ink-muted)]">›</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowActionSheet(false);
+              setSubView('memories');
+              setShowAlbumSheet(true);
+            }}
+            className="flex w-full items-center justify-between rounded-2xl bg-[var(--bg-elevated)] px-4 py-3.5 text-left text-sm font-medium transition-transform active:scale-[0.98]"
+          >
+            <span>Crear álbum</span>
+            <span className="text-xs text-[var(--ink-muted)]">›</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowActionSheet(false);
+              setSubView('notes');
+              setShowNoteSheet(true);
+            }}
+            className="flex w-full items-center justify-between rounded-2xl bg-[var(--bg-elevated)] px-4 py-3.5 text-left text-sm font-medium transition-transform active:scale-[0.98]"
+          >
+            <span>Escribir nota o carta</span>
+            <span className="text-xs text-[var(--ink-muted)]">›</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowActionSheet(false);
+              setSubView('music');
+            }}
+            className="flex w-full items-center justify-between rounded-2xl bg-[var(--bg-elevated)] px-4 py-3.5 text-left text-sm font-medium transition-transform active:scale-[0.98]"
+          >
+            <span>Dedicar canción</span>
+            <span className="text-xs text-[var(--ink-muted)]">›</span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* BottomSheet: Create Album */}
+      <BottomSheet
+        isOpen={showAlbumSheet}
+        title="Nuevo álbum"
+        size="form"
+        onClose={() => setShowAlbumSheet(false)}
+      >
+        <div className="space-y-3.5">
+          <input
+            type="text"
+            value={albumTitle}
+            onChange={(e) => setAlbumTitle(e.target.value)}
+            placeholder="Nombre del álbum (ej. Verano 2026) *"
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 text-sm outline-none"
+          />
+          <input
+            type="text"
+            value={albumSubtitle}
+            onChange={(e) => setAlbumSubtitle(e.target.value)}
+            placeholder="Descripción corta (opcional)"
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 text-sm outline-none"
+          />
+          <PillButton
+            fullWidth
+            disabled={!albumTitle.trim() || isSavingAlbum}
+            onClick={() => void handleCreateAlbum()}
+          >
+            {isSavingAlbum ? (
+              <>
+                <Spinner /> Guardando álbum...
+              </>
+            ) : (
+              'Crear álbum'
+            )}
+          </PillButton>
+        </div>
+      </BottomSheet>
+
+      {/* BottomSheet: New Memory (1 photo) */}
+      <BottomSheet
+        isOpen={showMemorySheet}
+        title="Nuevo recuerdo (1 foto)"
+        size="form"
+        onClose={() => setShowMemorySheet(false)}
+      >
+        <div className="space-y-3.5">
+          <label className="relative flex h-36 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] transition-colors hover:border-[var(--aura-accent)]/60">
+            {isUploadingPhoto ? (
+              <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
+                <Spinner /> Optimizando y subiendo...
+              </div>
+            ) : memPhotoUrl ? (
+              <MediaImage src={memPhotoUrl} alt="Foto del recuerdo" />
+            ) : (
+              <div className="space-y-1 text-center">
+                <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                  + Subir foto del recuerdo *
+                </p>
+                <p className="text-[10px] text-[var(--ink-muted)]">
+                  JPG, PNG o WebP (máx. 5 MB)
+                </p>
+              </div>
+            )}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => void handleSinglePhotoUpload(e)}
+              className="sr-only"
+            />
+          </label>
+
+          {uploadError && (
+            <p className="text-xs text-rose-400">{uploadError}</p>
+          )}
+
+          <input
+            type="text"
+            value={memTitle}
+            onChange={(e) => setMemTitle(e.target.value)}
+            placeholder="Título del recuerdo *"
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+          />
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <input
+              type="text"
+              value={memLocation}
+              onChange={(e) => setMemLocation(e.target.value)}
+              placeholder="Lugar (ej. Oaxaca)"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+            />
+            <input
+              type="date"
+              value={memDate}
+              onChange={(e) => setMemDate(e.target.value)}
+              aria-label="Fecha del recuerdo"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <CustomSelect
+              label="Categoría"
+              value={memTag}
+              options={MEMORY_TAG_OPTIONS}
+              onChange={(val) => setMemTag(val as MemoryTag)}
+            />
+            <CustomSelect
+              label="Álbum"
+              value={memAlbumId}
+              options={albumSelectOptions}
+              onChange={setMemAlbumId}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[var(--ink-secondary)]">
+              Mood / Color para tu Anillo del Año
+            </span>
+            <div className="flex gap-2">
+              {MOOD_COLORS.map((mood) => {
+                const active = memMoodColor === mood.hex;
+                return (
+                  <button
+                    key={mood.hex}
+                    type="button"
+                    onClick={() => setMemMoodColor(mood.hex)}
+                    title={mood.label}
+                    className={`h-7 w-7 rounded-full border-2 transition-transform ${
+                      active
+                        ? 'scale-110 border-white'
+                        : 'border-transparent opacity-70'
+                    }`}
+                    style={{ backgroundColor: mood.hex }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <textarea
+            rows={2}
+            value={memStory}
+            onChange={(e) => setMemStory(e.target.value)}
+            placeholder="Historia detrás de este momento..."
+            className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-sm outline-none"
+          />
+
+          <PillButton
+            fullWidth
+            disabled={
+              !memTitle.trim() ||
+              !memPhotoUrl ||
+              isSavingMemory ||
+              isUploadingPhoto
+            }
+            onClick={() => void handleCreateMemory()}
+          >
+            {isSavingMemory ? (
+              <>
+                <Spinner /> Guardando recuerdo...
+              </>
+            ) : (
+              'Guardar recuerdo'
+            )}
+          </PillButton>
+        </div>
+      </BottomSheet>
+
+      {/* Gallery: Objects Shared-Element Detail View */}
+      <AnimatePresence>
+        {selectedMemory && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4">
+            <motion.button
+              type="button"
+              aria-label="Cerrar detalle"
+              onClick={() => setSelectedMemory(null)}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/85 backdrop-blur-md"
+            />
+
+            <motion.div
+              layoutId={`memory-card-${selectedMemory.id}`}
+              transition={{ type: 'spring', stiffness: 340, damping: 32 }}
+              className="relative z-10 flex h-dvh w-full max-w-[430px] flex-col justify-between overflow-hidden bg-[var(--bg-canvas)] pb-8 sm:h-[844px] sm:max-h-[92dvh] sm:rounded-[34px] sm:border sm:border-white/15"
+            >
+              <motion.div
+                layoutId={`memory-photo-${selectedMemory.id}`}
+                className="relative h-[52vh] w-full shrink-0 overflow-hidden"
+              >
+                <MediaImage
+                  src={selectedMemory.photoUrl}
+                  alt={selectedMemory.title}
+                />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-[var(--bg-canvas)]" />
+
+                <div className="absolute inset-x-0 top-10 flex items-center justify-between px-5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemory(null)}
+                    aria-label="Volver a recuerdos"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/45 text-sm text-white backdrop-blur-md"
+                  >
+                    ‹
+                  </button>
+                  <span className="rounded-full border border-white/15 bg-black/45 px-3 py-1 text-[10px] font-medium uppercase tracking-widest text-white backdrop-blur-md">
+                    {selectedMemory.tag}
+                  </span>
+                </div>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ delay: 0.08, duration: 0.25 }}
+                className="flex-1 space-y-4 overflow-y-auto px-6 pt-2"
+              >
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+                    {selectedMemory.memoryDate}
+                    {selectedMemory.location
+                      ? ` · ${selectedMemory.location}`
+                      : ''}
+                  </p>
+                  <h2 className="mt-1 text-3xl font-bold tracking-tight">
+                    {selectedMemory.title}
+                  </h2>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
+                    HISTORIA GUARDADA
+                  </p>
+                  <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+                    {selectedMemory.story}
+                  </p>
+                </div>
+
+                {isMemoryInUnlockedRecap(selectedMemory.memoryDate) && (
+                  <div className="pt-2">
+                    <PillButton
+                      fullWidth
+                      onClick={() => {
+                        setSelectedMemory(null);
+                        onOpenWrappedAtFan();
+                      }}
+                    >
+                      ▶ Ver en su resumen
+                    </PillButton>
+                  </div>
+                )}
+              </motion.div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* BottomSheet: Rich Note Editor */}
+      <BottomSheet
+        isOpen={showNoteSheet}
+        title="Nueva nota"
+        size="form"
+        onClose={() => setShowNoteSheet(false)}
+      >
+        <div className="space-y-3.5">
+          <input
+            type="text"
+            value={noteTitle}
+            onChange={(e) => setNoteTitle(e.target.value)}
+            placeholder="Título (ej. Ideas de citas, Cosas que amo...) "
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-semibold outline-none"
+          />
+
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[var(--ink-secondary)]">
+              Color de tarjeta
+            </span>
+            <div className="flex gap-2">
+              {NOTE_CARD_COLORS.map((swatch) => {
+                const active = noteColor === swatch.hex;
+                return (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    onClick={() => setNoteColor(swatch.hex)}
+                    title={swatch.label}
+                    className={`h-7 w-7 rounded-full border-2 transition-transform ${
+                      active
+                        ? 'scale-110 border-white'
+                        : 'border-white/15 opacity-75'
+                    }`}
+                    style={{ backgroundColor: swatch.hex }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <textarea
+            rows={4}
+            value={noteContent}
+            onChange={(e) => setNoteContent(e.target.value)}
+            placeholder="Escribe tu nota, lista o carta..."
+            className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-sm leading-relaxed outline-none"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
+              <input
+                type="checkbox"
+                checked={pinNote}
+                onChange={(e) => setPinNote(e.target.checked)}
+              />
+              Fijar mi nota en Inicio
+            </label>
+            <input
+              type="date"
+              value={unlockDate}
+              onChange={(e) => setUnlockDate(e.target.value)}
+              aria-label="Fecha de apertura opcional"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs"
+            />
+          </div>
+
+          <PillButton
+            fullWidth
+            disabled={!noteContent.trim() || isSavingNote}
+            onClick={() => void handleCreateNote()}
+          >
+            {isSavingNote ? (
+              <>
+                <Spinner /> Guardando nota...
+              </>
+            ) : (
+              'Guardar nota'
+            )}
+          </PillButton>
+        </div>
+      </BottomSheet>
+    </section>
+  );
+}

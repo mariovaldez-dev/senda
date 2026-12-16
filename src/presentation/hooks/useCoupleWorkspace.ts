@@ -1,0 +1,432 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AuraId,
+  CoupleSpace,
+  CoupleSpacePreview,
+  CoupleWorkspaceSnapshot,
+  GiftIdea,
+  ImportantDate,
+  Memory,
+  MusicAppId,
+  SharedTrack,
+} from '@/domain/entities';
+import type {
+  CreateCoupleSpaceInput,
+  JoinCoupleSpaceInput,
+} from '@/domain/repositories';
+import { createSupabaseBrowserClient } from '@/infrastructure/supabase/browser-client';
+import { isSupabaseConfigured } from '@/infrastructure/supabase/env';
+import { SupabaseCoupleWorkspaceRepository } from '@/infrastructure/supabase/supabase-couple-repository';
+
+export interface AuthUserSummary {
+  readonly email: string;
+  readonly fullName?: string;
+  readonly avatarUrl?: string;
+}
+
+export interface CoupleWorkspaceActions {
+  readonly signInWithGoogle: () => Promise<void>;
+  readonly signOut: () => Promise<void>;
+  readonly deleteAccount: () => Promise<void>;
+  readonly previewSpaceByCode: (
+    code: string,
+  ) => Promise<CoupleSpacePreview | null>;
+  readonly createSpace: (input: CreateCoupleSpaceInput) => Promise<void>;
+  readonly joinSpace: (input: JoinCoupleSpaceInput) => Promise<void>;
+  readonly updateAura: (aura: AuraId) => Promise<void>;
+  readonly updateMood: (mood: string) => Promise<void>;
+  readonly updatePreferredMusicApp: (app: MusicAppId) => Promise<void>;
+  readonly updateSpaceDetails: (
+    patch: Partial<Pick<CoupleSpace, 'spaceName' | 'anniversaryDate'>>,
+  ) => Promise<void>;
+  readonly rotateInviteCode: () => Promise<string>;
+  readonly addNote: (input: {
+    readonly title?: string;
+    readonly cardColor?: string;
+    readonly content: string;
+    readonly isPinned: boolean;
+    readonly unlockAt?: string;
+  }) => Promise<void>;
+  readonly togglePinNote: (noteId: string) => Promise<void>;
+  readonly answerPrompt: (promptId: string, answer: string) => Promise<void>;
+  readonly addMemory: (
+    input: Omit<Memory, 'id' | 'coupleSpaceId'>,
+  ) => Promise<void>;
+  readonly createAlbum: (input: {
+    readonly title: string;
+    readonly subtitle?: string;
+  }) => Promise<void>;
+  readonly addImportantDate: (
+    input: Omit<ImportantDate, 'id' | 'coupleSpaceId'>,
+  ) => Promise<void>;
+  readonly addGiftIdea: (
+    input: Omit<GiftIdea, 'id' | 'coupleSpaceId' | 'createdBy'>,
+  ) => Promise<void>;
+  readonly addSharedTrack: (
+    input: Omit<
+      SharedTrack,
+      'id' | 'coupleSpaceId' | 'createdAt' | 'dedicatedByName'
+    >,
+  ) => Promise<void>;
+  readonly addWishCapsule: (input: {
+    readonly wishText: string;
+    readonly unlockDate: string;
+  }) => Promise<void>;
+}
+
+/**
+ * Manages the active multi-tenant couple workspace backed by Supabase & Realtime.
+ */
+export function useCoupleWorkspace(): {
+  readonly workspace: CoupleWorkspaceSnapshot | null;
+  readonly isLoading: boolean;
+  readonly authUser: AuthUserSummary | null;
+  readonly actions: CoupleWorkspaceActions;
+} {
+  const supabaseReady = isSupabaseConfigured();
+  const repository = useMemo(
+    () => (supabaseReady ? new SupabaseCoupleWorkspaceRepository() : null),
+    [supabaseReady],
+  );
+
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [workspace, setWorkspace] = useState<CoupleWorkspaceSnapshot | null>(
+    null,
+  );
+  const [isLoading, setIsLoading] = useState(true);
+
+  const syncWorkspace = useCallback(async () => {
+    if (!repository) {
+      return;
+    }
+    const active = await repository.getActiveWorkspace();
+    setWorkspace(active);
+  }, [repository]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      if (!supabaseReady || !repository) {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      const client = createSupabaseBrowserClient();
+      const urlParams = new URLSearchParams(window.location.search);
+      const oauthCode = urlParams.get('code');
+
+      if (oauthCode) {
+        await client.auth.exchangeCodeForSession(oauthCode);
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+
+      const { data: sessionData } = await client.auth.getSession();
+      let user = sessionData.session?.user ?? null;
+      if (!user) {
+        const { data: userData } = await client.auth.getUser();
+        user = userData.user ?? null;
+      }
+
+      const nextAuthUser: AuthUserSummary | null = user?.email
+        ? {
+            email: user.email,
+            fullName:
+              (user.user_metadata?.full_name as string | undefined) ??
+              (user.user_metadata?.name as string | undefined),
+            avatarUrl: user.user_metadata?.avatar_url as string | undefined,
+          }
+        : null;
+
+      if (!cancelled) {
+        setAuthUser(nextAuthUser);
+        const active = nextAuthUser ? await repository.getActiveWorkspace() : null;
+        if (!cancelled) {
+          setWorkspace(active);
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void bootstrap();
+
+    if (!supabaseReady || !repository) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const client = createSupabaseBrowserClient();
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user ?? null;
+      const nextAuthUser: AuthUserSummary | null = user?.email
+        ? {
+            email: user.email,
+            fullName:
+              (user.user_metadata?.full_name as string | undefined) ??
+              (user.user_metadata?.name as string | undefined),
+            avatarUrl: user.user_metadata?.avatar_url as string | undefined,
+          }
+        : null;
+      setAuthUser(nextAuthUser);
+      if (!nextAuthUser) {
+        setWorkspace(null);
+        return;
+      }
+      void repository.getActiveWorkspace().then((active) => {
+        if (!cancelled) {
+          setWorkspace(active);
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, [repository, supabaseReady]);
+
+  useEffect(() => {
+    const aura = workspace?.profile.activeAura ?? 'obsidian_violet';
+    document.documentElement.dataset.aura = aura;
+  }, [workspace?.profile.activeAura]);
+
+  useEffect(() => {
+    const spaceId = workspace?.space.id;
+    if (!supabaseReady || !authUser || !spaceId) {
+      return undefined;
+    }
+
+    const client = createSupabaseBrowserClient();
+    const channel = client
+      .channel(`space-sync-${spaceId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          filter: `couple_space_id=eq.${spaceId}`,
+        },
+        () => {
+          void syncWorkspace();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [authUser, supabaseReady, syncWorkspace, workspace?.space.id]);
+
+  const notifyPartner = useCallback(
+    (title: string, body: string) => {
+      if (!supabaseReady || !authUser) {
+        return;
+      }
+      void fetch('/api/push/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body, url: '/' }),
+      }).catch(() => undefined);
+    },
+    [authUser, supabaseReady],
+  );
+
+  const actions = useMemo<CoupleWorkspaceActions>(
+    () => ({
+      signInWithGoogle: async () => {
+        if (!supabaseReady) {
+          return;
+        }
+        const client = createSupabaseBrowserClient();
+        await client.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: `${window.location.origin}/auth/callback`,
+          },
+        });
+      },
+      signOut: async () => {
+        if (supabaseReady) {
+          const client = createSupabaseBrowserClient();
+          await client.auth.signOut();
+        }
+        setAuthUser(null);
+        setWorkspace(null);
+      },
+      deleteAccount: async () => {
+        const response = await fetch('/api/account/delete', {
+          method: 'POST',
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as {
+            readonly error?: string;
+          };
+          throw new Error(payload.error ?? 'No se pudo eliminar la cuenta.');
+        }
+        if (supabaseReady) {
+          const client = createSupabaseBrowserClient();
+          await client.auth.signOut();
+        }
+        setAuthUser(null);
+        setWorkspace(null);
+      },
+      previewSpaceByCode: async (code) => {
+        if (!repository) {
+          return null;
+        }
+        return repository.previewSpaceByCode(code);
+      },
+      createSpace: async (input) => {
+        if (!repository) {
+          throw new Error('Supabase no está configurado.');
+        }
+        const created = await repository.createSpace(input);
+        setWorkspace(created);
+      },
+      joinSpace: async (input) => {
+        if (!repository) {
+          throw new Error('Supabase no está configurado.');
+        }
+        const joined = await repository.joinSpace(input);
+        setWorkspace(joined);
+      },
+      updateAura: async (aura) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updateAura(aura);
+        await syncWorkspace();
+      },
+      updateMood: async (mood) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updateMood(mood);
+        await syncWorkspace();
+        notifyPartner('Estado de ánimo actualizado', `Tu pareja se siente: ${mood}`);
+      },
+      updatePreferredMusicApp: async (app) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updatePreferredMusicApp(app);
+        await syncWorkspace();
+      },
+      updateSpaceDetails: async (patch) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updateSpaceDetails(patch);
+        await syncWorkspace();
+      },
+      rotateInviteCode: async () => {
+        if (!repository) {
+          throw new Error('Supabase no está configurado.');
+        }
+        const nextCode = await repository.rotateInviteCode();
+        await syncWorkspace();
+        return nextCode;
+      },
+      addNote: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addNote(input);
+        await syncWorkspace();
+        notifyPartner(
+          'Nueva nota en Senda',
+          input.isPinned
+            ? 'Tu pareja fijó una nota en Inicio.'
+            : 'Tu pareja dejó una nueva nota para ti.',
+        );
+      },
+      togglePinNote: async (noteId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.togglePinNote(noteId);
+        await syncWorkspace();
+      },
+      answerPrompt: async (promptId, answer) => {
+        if (!repository) {
+          return;
+        }
+        await repository.answerPrompt(promptId, answer);
+        await syncWorkspace();
+        notifyPartner(
+          'Pregunta del Día respondida',
+          'Tu pareja respondió la pregunta de hoy. ¡Entra para revelar!',
+        );
+      },
+      addMemory: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addMemory(input);
+        await syncWorkspace();
+        notifyPartner(
+          'Nuevo recuerdo guardado',
+          `Tu pareja agregó "${input.title}" a sus recuerdos.`,
+        );
+      },
+      createAlbum: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.createAlbum(input);
+        await syncWorkspace();
+      },
+      addImportantDate: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addImportantDate(input);
+        await syncWorkspace();
+        notifyPartner(
+          'Nueva fecha especial',
+          `Se agregó "${input.title}" al calendario de pareja.`,
+        );
+      },
+      addGiftIdea: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addGiftIdea(input);
+        await syncWorkspace();
+      },
+      addSharedTrack: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addSharedTrack(input);
+        await syncWorkspace();
+        notifyPartner(
+          'Te dedicaron una canción',
+          `${input.trackName} — ${input.artistName}`,
+        );
+      },
+      addWishCapsule: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addWishCapsule(input);
+        await syncWorkspace();
+      },
+    }),
+    [notifyPartner, repository, supabaseReady, syncWorkspace],
+  );
+
+  return {
+    workspace,
+    isLoading,
+    authUser,
+    actions,
+  };
+}

@@ -1,26 +1,163 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+[data-aura="obsidian_violet"] {
+  --bg-canvas: #000000;
+  --bg-surface: #161619;
+  --bg-elevated: #202025;
+  --bg-glass: rgba(22, 22, 25, 0.78);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --ink-primary: #ffffff;
+  --ink-secondary: #a1a1aa;
+  --ink-muted: #71717a;
+  --aura-primary: #7c3aed;
+  --aura-secondary: #4f46e5;
+  --aura-accent: #f2a388;
+  --cta-bg: #ffffff;
+  --cta-ink: #000000;
+}
+
+[data-aura="obsidian_peach"] {
+  --bg-canvas: #050404;
+  --bg-surface: #171413;
+  --bg-elevated: #231e1c;
+  --bg-glass: rgba(23, 20, 19, 0.78);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --ink-primary: #faf6f0;
+  --ink-secondary: #b8aba0;
+  --ink-muted: #8a7b70;
+  --aura-primary: #e07a5b;
+  --aura-secondary: #e8b168;
+  --aura-accent: #f2a388;
+  --cta-bg: #ffffff;
+  --cta-ink: #12100f;
+}
+
+[data-aura="midnight_rose"] {
+  --bg-canvas: #060306;
+  --bg-surface: #191219;
+  --bg-elevated: #251a25;
+  --bg-glass: rgba(25, 18, 25, 0.78);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --ink-primary: #fff8fb;
+  --ink-secondary: #c2aab8;
+  --ink-muted: #8f7785;
+  --aura-primary: #db2777;
+  --aura-secondary: #9333ea;
+  --aura-accent: #f472b6;
+  --cta-bg: #ffffff;
+  --cta-ink: #140b12;
+}
+
+[data-aura="emerald_night"] {
+  --bg-canvas: #030705;
+  --bg-surface: #111915;
+  --bg-elevated: #19251f;
+  --bg-glass: rgba(17, 25, 21, 0.78);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --ink-primary: #f4faf6;
+  --ink-secondary: #a1b8ab;
+  --ink-muted: #6e8579;
+  --aura-primary: #10b981;
+  --aura-secondary: #d4954a;
+  --aura-accent: #6ee7b7;
+  --cta-bg: #ffffff;
+  --cta-ink: #07120c;
+}
+
+[data-aura="editorial_light"] {
+  --bg-canvas: #f4f3ec;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eae8df;
+  --bg-glass: rgba(255, 255, 255, 0.78);
+  --border-subtle: rgba(28, 28, 30, 0.08);
+  --ink-primary: #1c1c1e;
+  --ink-secondary: #6e6e73;
+  --ink-muted: #8e8e93;
+  --aura-primary: #f2a388;
+  --aura-secondary: #93c5fd;
+  --aura-accent: #e07a5b;
+  --cta-bg: #1c1c1e;
+  --cta-ink: #ffffff;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-sans);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@keyframes aura-float {
+  0% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(4%, 3%, 0) scale(1.08);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@keyframes chapter-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-aura-float {
+  animation: aura-float 16s ease-in-out infinite alternate;
+}
+
+.animate-chapter-enter {
+  animation: chapter-enter 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-stagger-item {
+  animation: chapter-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 65ms);
+}
+
+.animate-sheet-up {
+  animation: sheet-up 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-backdrop-fade {
+  animation: backdrop-fade 220ms ease-out both;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aura-float,
+  .animate-chapter-enter,
+  .animate-stagger-item,
+  .animate-sheet-up,
+  .animate-backdrop-fade {
+    animation: none !important;
+  }
 }
