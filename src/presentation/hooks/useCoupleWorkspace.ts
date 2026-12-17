@@ -91,6 +91,7 @@ export interface CoupleWorkspaceActions {
       readonly story: string;
       readonly location?: string;
       readonly memoryDate: string;
+      readonly albumId?: string | null;
     },
   ) => Promise<void>;
   readonly deleteMemory: (memoryId: string) => Promise<void>;
@@ -99,6 +100,16 @@ export interface CoupleWorkspaceActions {
   readonly reactToNote: (noteId: string, reaction: string | null) => Promise<void>;
   readonly deleteImportantDate: (dateId: string) => Promise<void>;
   readonly deleteGiftIdea: (giftId: string) => Promise<void>;
+  readonly deleteWishCapsule: (wishId: string) => Promise<void>;
+  readonly updateAlbum: (
+    albumId: string,
+    patch: { readonly title: string; readonly subtitle?: string },
+  ) => Promise<void>;
+  readonly deleteAlbum: (albumId: string) => Promise<void>;
+  readonly answerMiniGame: (
+    gameId: string,
+    selectedOption: string,
+  ) => Promise<void>;
 }
 
 /**
@@ -272,14 +283,14 @@ export function useCoupleWorkspace(): {
   }, [authUser, supabaseReady, syncWorkspace, workspace?.space.id]);
 
   const notifyPartner = useCallback(
-    (title: string, body: string) => {
+    (title: string, body: string, url = '/') => {
       if (!supabaseReady || !authUser) {
         return;
       }
       void fetch('/api/push/notify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, body, url: '/' }),
+        body: JSON.stringify({ title, body, url }),
       }).catch(() => undefined);
     },
     [authUser, supabaseReady],
@@ -362,7 +373,10 @@ export function useCoupleWorkspace(): {
         }
         await repository.updateMood(mood);
         await syncWorkspace();
-        notifyPartner('Estado de ánimo actualizado', `Tu pareja se siente: ${mood}`);
+        notifyPartner(
+          `${senderName} actualizó su estado`,
+          `Hoy se siente: ${mood}`,
+        );
       },
       updatePreferredMusicApp: async (app) => {
         if (!repository) {
@@ -393,12 +407,15 @@ export function useCoupleWorkspace(): {
         await repository.addNote(input);
         await syncWorkspace();
         notifyPartner(
-          'Nueva nota en Senda',
           input.audioUrl
-            ? 'Tu pareja te envió una nota de voz.'
+            ? `${senderName} te envió una nota de voz`
             : input.isPinned
-              ? 'Tu pareja fijó una nota en Inicio.'
-              : 'Tu pareja dejó una nueva nota para ti.',
+              ? `${senderName} fijó una nota en Inicio`
+              : `Nueva nota de ${senderName}`,
+          input.audioUrl
+            ? 'Escúchala cuando tengas un momento.'
+            : 'Abre Senda para leerla.',
+          '/?tab=memories&sub=notes',
         );
       },
       sendThinkingPulse: async () => {
@@ -407,7 +424,7 @@ export function useCoupleWorkspace(): {
         }
         await repository.sendThinkingPulse();
         await syncWorkspace();
-        notifyPartner('Pensando en ti', `${senderName} pensó en ti.`);
+        notifyPartner('Pensando en ti', `${senderName} te mandó un toque.`);
       },
       togglePinNote: async (noteId) => {
         if (!repository) {
@@ -423,8 +440,9 @@ export function useCoupleWorkspace(): {
         await repository.answerPrompt(promptId, answer);
         await syncWorkspace();
         notifyPartner(
-          'Pregunta del Día respondida',
-          'Tu pareja respondió la pregunta de hoy. ¡Entra para revelar!',
+          `${senderName} ya respondió hoy`,
+          'Contesta para revelar su respuesta.',
+          '/?tab=prompts',
         );
       },
       addMemory: async (input) => {
@@ -434,8 +452,9 @@ export function useCoupleWorkspace(): {
         await repository.addMemory(input);
         await syncWorkspace();
         notifyPartner(
-          'Nuevo recuerdo guardado',
-          `Tu pareja agregó "${input.title}" a sus recuerdos.`,
+          `Nuevo recuerdo con ${senderName}`,
+          `Agregó "${input.title}" a su espacio.`,
+          '/?tab=memories',
         );
       },
       createAlbum: async (input) => {
@@ -453,7 +472,8 @@ export function useCoupleWorkspace(): {
         await syncWorkspace();
         notifyPartner(
           'Nueva fecha especial',
-          `Se agregó "${input.title}" al calendario de pareja.`,
+          `${senderName} agregó "${input.title}".`,
+          '/?tab=dates',
         );
       },
       addGiftIdea: async (input) => {
@@ -470,8 +490,9 @@ export function useCoupleWorkspace(): {
         await repository.addSharedTrack(input);
         await syncWorkspace();
         notifyPartner(
-          'Te dedicaron una canción',
-          `${input.trackName} — ${input.artistName}`,
+          `${senderName} te dedicó una canción`,
+          `"${input.trackName}" — ${input.artistName}`,
+          '/?tab=memories&sub=music',
         );
       },
       addWishCapsule: async (input) => {
@@ -487,7 +508,11 @@ export function useCoupleWorkspace(): {
         }
         await repository.addPlan(input);
         await syncWorkspace();
-        notifyPartner('Nuevo plan en Senda', input.title.trim());
+        notifyPartner(
+          'Nuevo plan por hacer',
+          `${senderName} propuso: "${input.title.trim()}"`,
+          '/?tab=dates&sub=plans',
+        );
       },
       togglePlanCompleted: async (planId) => {
         if (!repository) {
@@ -524,7 +549,11 @@ export function useCoupleWorkspace(): {
         const isFav = await repository.toggleMemoryFavorite(memoryId);
         await syncWorkspace();
         if (isFav) {
-          notifyPartner('Recuerdo favorito', `${senderName} marcó un recuerdo como favorito.`);
+          notifyPartner(
+            'Recuerdo favorito',
+            `A ${senderName} le encantó un recuerdo.`,
+            '/?tab=memories',
+          );
         }
       },
       deleteNote: async (noteId) => {
@@ -541,7 +570,11 @@ export function useCoupleWorkspace(): {
         await repository.reactToNote(noteId, reaction);
         await syncWorkspace();
         if (reaction) {
-          notifyPartner('Reacción en Senda', `${senderName} reaccionó a tu nota: ${reaction}`);
+          notifyPartner(
+            `${senderName} reaccionó a tu nota`,
+            `Dejó ${reaction} en tu nota.`,
+            '/?tab=memories&sub=notes',
+          );
         }
       },
       deleteImportantDate: async (dateId) => {
@@ -557,6 +590,39 @@ export function useCoupleWorkspace(): {
         }
         await repository.deleteGiftIdea(giftId);
         await syncWorkspace();
+      },
+      deleteWishCapsule: async (wishId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteWishCapsule(wishId);
+        await syncWorkspace();
+      },
+      updateAlbum: async (albumId, patch) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updateAlbum(albumId, patch);
+        await syncWorkspace();
+      },
+      deleteAlbum: async (albumId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteAlbum(albumId);
+        await syncWorkspace();
+      },
+      answerMiniGame: async (gameId, selectedOption) => {
+        if (!repository) {
+          return;
+        }
+        await repository.answerMiniGame(gameId, selectedOption);
+        await syncWorkspace();
+        notifyPartner(
+          `${senderName} jugó una ronda`,
+          'Elige tu opción para ver si coincidieron.',
+          '/?tab=prompts&sub=games',
+        );
       },
     }),
     [notifyPartner, repository, senderName, supabaseReady, syncWorkspace],

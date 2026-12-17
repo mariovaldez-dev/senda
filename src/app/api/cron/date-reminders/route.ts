@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
           JSON.stringify({
             title: 'Recordatorio en Senda',
             body,
-            url: '/',
+            url: '/?tab=dates',
           }),
         );
         sentCount += 1;

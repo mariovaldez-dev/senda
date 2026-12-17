@@ -18,6 +18,7 @@ import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
 import { Spinner } from '@/presentation/components/atoms/Spinner';
 import { CouplePlansSection } from '@/presentation/components/molecules/CouplePlansSection';
+import { WishCapsulesSection } from '@/presentation/components/molecules/WishCapsulesSection';
 
 const DATE_CATEGORY_OPTIONS: readonly CustomSelectOption[] = [
   { value: 'date', label: 'Cita especial' },
@@ -30,6 +31,7 @@ const DATE_CATEGORY_OPTIONS: readonly CustomSelectOption[] = [
 interface DatesCapsuleModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
   readonly actions: CoupleWorkspaceActions;
+  readonly initialTab?: 'dates' | 'plans' | 'capsules';
 }
 
 /**
@@ -38,8 +40,11 @@ interface DatesCapsuleModuleProps {
 export function DatesCapsuleModule({
   workspace,
   actions,
+  initialTab = 'dates',
 }: DatesCapsuleModuleProps) {
-  const [sectionTab, setSectionTab] = useState<'dates' | 'plans'>('dates');
+  const [sectionTab, setSectionTab] = useState<'dates' | 'plans' | 'capsules'>(
+    initialTab,
+  );
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [showGiftSheet, setShowGiftSheet] = useState(false);
@@ -123,7 +128,11 @@ export function DatesCapsuleModule({
     <section className="animate-chapter-enter space-y-5">
       <div className="flex items-center justify-between">
         <h2 className="text-3xl font-bold tracking-tight">
-          {sectionTab === 'dates' ? 'Fechas y Regalos' : 'Planes y Ruleta'}
+          {sectionTab === 'dates'
+            ? 'Fechas y Regalos'
+            : sectionTab === 'plans'
+              ? 'Planes y Ruleta'
+              : 'Cápsulas del Tiempo'}
         </h2>
 
         {sectionTab === 'dates' && (
@@ -138,8 +147,8 @@ export function DatesCapsuleModule({
         )}
       </div>
 
-      {/* Segmented Switch: Fechas y Regalos | Planes y Ruleta */}
-      <div className="grid grid-cols-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
+      {/* Segmented Switch: Fechas | Planes | Cápsulas */}
+      <div className="grid grid-cols-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
         <button
           type="button"
           onClick={() => setSectionTab('dates')}
@@ -149,7 +158,7 @@ export function DatesCapsuleModule({
               : 'text-[var(--ink-secondary)]'
           }`}
         >
-          Fechas y Regalos
+          Fechas
         </button>
         <button
           type="button"
@@ -160,9 +169,27 @@ export function DatesCapsuleModule({
               : 'text-[var(--ink-secondary)]'
           }`}
         >
-          Planes y Ruleta
+          Planes
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('capsules')}
+          className={`rounded-full py-2 font-medium transition-colors ${
+            sectionTab === 'capsules'
+              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+              : 'text-[var(--ink-secondary)]'
+          }`}
+        >
+          Cápsulas
         </button>
       </div>
+
+      {sectionTab === 'capsules' && (
+        <WishCapsulesSection
+          wishes={workspace.wishCapsules}
+          actions={actions}
+        />
+      )}
 
       {sectionTab === 'plans' && (
         <CouplePlansSection

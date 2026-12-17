@@ -9,6 +9,10 @@ import {
 } from '@/application/couple-use-cases';
 import type { CoupleWorkspaceSnapshot } from '@/domain/entities';
 import type { CoupleWorkspaceActions } from '@/presentation/hooks/useCoupleWorkspace';
+import {
+  AppPinLock,
+  hasStoredPin,
+} from '@/presentation/components/atoms/AppPinLock';
 import { AuraMeshBackdrop } from '@/presentation/components/atoms/AuraMeshBackdrop';
 import { BottomSheet } from '@/presentation/components/atoms/BottomSheet';
 import { GlassCard } from '@/presentation/components/atoms/GlassCard';
@@ -45,6 +49,39 @@ interface CoupleWorkspaceShellProps {
   readonly actions: CoupleWorkspaceActions;
 }
 
+function readInitialDeepLink(): {
+  readonly tab: DockTab;
+  readonly memoriesSub: 'memories' | 'notes' | 'music';
+  readonly promptsSub: 'daily' | 'games';
+  readonly datesSub: 'dates' | 'plans' | 'capsules';
+} {
+  if (typeof window === 'undefined') {
+    return {
+      tab: 'home',
+      memoriesSub: 'memories',
+      promptsSub: 'daily',
+      datesSub: 'dates',
+    };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawTab = params.get('tab');
+  const rawSub = params.get('sub');
+  const tab: DockTab =
+    rawTab === 'prompts' ||
+    rawTab === 'memories' ||
+    rawTab === 'dates' ||
+    rawTab === 'space'
+      ? rawTab
+      : 'home';
+  const memoriesSub =
+    rawSub === 'notes' || rawSub === 'music' ? rawSub : 'memories';
+  const promptsSub = rawSub === 'games' ? 'games' : 'daily';
+  const datesSub =
+    rawSub === 'plans' || rawSub === 'capsules' ? rawSub : 'dates';
+
+  return { tab, memoriesSub, promptsSub, datesSub };
+}
+
 /**
  * Main App Hub Shell (M2.0 Home + Glass Dock + M3–M7 modules).
  */
@@ -52,14 +89,22 @@ export function CoupleWorkspaceShell({
   workspace,
   actions,
 }: CoupleWorkspaceShellProps) {
-  const [activeTab, setActiveTab] = useState<DockTab>('home');
+  const [initialLink] = useState(() => readInitialDeepLink());
+  const [activeTab, setActiveTab] = useState<DockTab>(initialLink.tab);
   const [memoriesSubView, setMemoriesSubView] = useState<
     'memories' | 'notes' | 'music'
-  >('memories');
+  >(initialLink.memoriesSub);
+  const [promptsInitialTab] = useState<'daily' | 'games'>(
+    initialLink.promptsSub,
+  );
+  const [datesInitialTab] = useState<'dates' | 'plans' | 'capsules'>(
+    initialLink.datesSub,
+  );
   const [wrappedChapter, setWrappedChapter] = useState<number | null>(null);
   const [wrappedScope, setWrappedScope] = useState<WrappedScope | undefined>(
     undefined,
   );
+  const [isPinLocked, setIsPinLocked] = useState(() => hasStoredPin());
   const [showAccountSheet, setShowAccountSheet] = useState(false);
   const [showInviteSheet, setShowInviteSheet] = useState(false);
   const [copiedQuickCode, setCopiedQuickCode] = useState(false);
@@ -685,7 +730,9 @@ export function CoupleWorkspaceShell({
         {activeTab === 'prompts' && (
           <PromptsModule
             workspace={workspace}
+            initialTab={promptsInitialTab}
             onAnswerPrompt={actions.answerPrompt}
+            onAnswerGame={actions.answerMiniGame}
             onDoneToHome={() => setActiveTab('home')}
           />
         )}
@@ -700,7 +747,11 @@ export function CoupleWorkspaceShell({
         )}
 
         {activeTab === 'dates' && (
-          <DatesCapsuleModule workspace={workspace} actions={actions} />
+          <DatesCapsuleModule
+            workspace={workspace}
+            actions={actions}
+            initialTab={datesInitialTab}
+          />
         )}
 
         {activeTab === 'space' && (
@@ -841,6 +892,8 @@ export function CoupleWorkspaceShell({
           </a>
         </div>
       </BottomSheet>
+
+      {isPinLocked && <AppPinLock onUnlocked={() => setIsPinLocked(false)} />}
     </main>
   );
 }

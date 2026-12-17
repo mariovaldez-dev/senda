@@ -50,6 +50,11 @@ self.addEventListener('notificationclick', (event) => {
       .then((clientList) => {
         for (const client of clientList) {
           if ('focus' in client) {
+            if ('navigate' in client && typeof client.navigate === 'function') {
+              return client.navigate(targetUrl).then((navigated) => {
+                return navigated ? navigated.focus() : client.focus();
+              });
+            }
             return client.focus();
           }
         }

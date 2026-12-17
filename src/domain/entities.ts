@@ -198,6 +198,15 @@ export interface WrappedRecapData {
   readonly featuredPrompt?: DailyPrompt;
 }
 
+export interface CoupleGameAnswer {
+  readonly gameId: string;
+  readonly myOption?: string;
+  readonly partnerOption?: string;
+  readonly partnerName: string;
+  readonly isUnlocked: boolean;
+  readonly isMatched: boolean;
+}
+
 export interface CoupleWorkspaceSnapshot {
   readonly profile: UserProfile;
   readonly space: CoupleSpace;
@@ -210,4 +219,5 @@ export interface CoupleWorkspaceSnapshot {
   readonly plans?: readonly CouplePlan[];
   readonly sharedTracks: readonly SharedTrack[];
   readonly wishCapsules: readonly WishCapsule[];
+  readonly gameAnswers?: readonly CoupleGameAnswer[];
 }

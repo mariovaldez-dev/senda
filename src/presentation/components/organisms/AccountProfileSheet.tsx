@@ -9,6 +9,11 @@ import type {
 } from '@/domain/entities';
 import type { CoupleWorkspaceActions } from '@/presentation/hooks/useCoupleWorkspace';
 import { usePwaAndNotifications } from '@/presentation/hooks/usePwaAndNotifications';
+import {
+  clearStoredPin,
+  hasStoredPin,
+  saveStoredPin,
+} from '@/presentation/components/atoms/AppPinLock';
 import { BottomSheet } from '@/presentation/components/atoms/BottomSheet';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
@@ -56,6 +61,9 @@ export function AccountProfileSheet({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [pinEnabled, setPinEnabled] = useState(() => hasStoredPin());
+  const [showPinForm, setShowPinForm] = useState(false);
+  const [pinInput, setPinInput] = useState('');
   const pwa = usePwaAndNotifications();
 
   const handleDeleteAccount = async () => {
@@ -265,6 +273,55 @@ export function AccountProfileSheet({
 
             {pwa.pushError && (
               <p className="text-xs text-rose-400">{pwa.pushError}</p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (pinEnabled) {
+                  clearStoredPin();
+                  setPinEnabled(false);
+                  setShowPinForm(false);
+                } else {
+                  setShowPinForm((prev) => !prev);
+                }
+              }}
+              className="flex w-full items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-left text-sm font-medium text-[var(--ink-primary)]"
+            >
+              <span>PIN de privacidad (4 dígitos)</span>
+              <span className="text-xs text-[var(--aura-accent)]">
+                {pinEnabled ? 'Desactivar' : 'Configurar'}
+              </span>
+            </button>
+
+            {showPinForm && !pinEnabled && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={pinInput}
+                  onChange={(e) =>
+                    setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+                  }
+                  placeholder="4 dígitos"
+                  className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-center text-sm tracking-[0.35em] outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={pinInput.length !== 4}
+                  onClick={() => {
+                    void saveStoredPin(pinInput).then(() => {
+                      setPinEnabled(true);
+                      setShowPinForm(false);
+                      setPinInput('');
+                    });
+                  }}
+                  className="rounded-full bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-ink)] disabled:opacity-40"
+                >
+                  Guardar
+                </button>
+              </div>
             )}
 
             <button

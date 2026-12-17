@@ -92,6 +92,7 @@ export function MemoriesModule({
 }: MemoriesModuleProps) {
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
   const [subView, setSubView] = useState<SubView>(initialSubView);
+  const [searchQuery, setSearchQuery] = useState('');
   const [tagFilter, setTagFilter] = useState<'all' | MemoryTag>('all');
   const [placeFilter, setPlaceFilter] = useState<string | null>(null);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
@@ -102,6 +103,11 @@ export function MemoriesModule({
   const [editStory, setEditStory] = useState('');
   const [editLocation, setEditLocation] = useState('');
   const [editDate, setEditDate] = useState('');
+  const [editAlbumId, setEditAlbumId] = useState('');
+  const [showEditAlbumSheet, setShowEditAlbumSheet] = useState(false);
+  const [editAlbumTitle, setEditAlbumTitle] = useState('');
+  const [editAlbumSubtitle, setEditAlbumSubtitle] = useState('');
+  const [isUpdatingAlbum, setIsUpdatingAlbum] = useState(false);
   const [isUpdatingMemory, setIsUpdatingMemory] = useState(false);
   const [isSharingCard, setIsSharingCard] = useState(false);
   const [showHeartBurst, setShowHeartBurst] = useState(false);
@@ -198,6 +204,8 @@ export function MemoriesModule({
   const activeFilterCount =
     (tagFilter !== 'all' ? 1 : 0) + (placeFilter ? 1 : 0);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const filteredMemories = useMemo(() => {
     return workspace.memories.filter((item) => {
       const matchesTag = tagFilter === 'all' || item.tag === tagFilter;
@@ -205,15 +213,39 @@ export function MemoriesModule({
       const matchesPlace =
         !placeFilter || item.location?.trim() === placeFilter;
       const matchesFav = !onlyFavorites || item.isFavorite;
-      return matchesTag && matchesAlbum && matchesPlace && matchesFav;
+      const matchesSearch =
+        !normalizedQuery ||
+        item.title.toLowerCase().includes(normalizedQuery) ||
+        item.story.toLowerCase().includes(normalizedQuery) ||
+        (item.location ?? '').toLowerCase().includes(normalizedQuery);
+      return (
+        matchesTag &&
+        matchesAlbum &&
+        matchesPlace &&
+        matchesFav &&
+        matchesSearch
+      );
     });
   }, [
+    normalizedQuery,
     onlyFavorites,
     placeFilter,
     selectedAlbumId,
     tagFilter,
     workspace.memories,
   ]);
+
+  const filteredNotes = useMemo(() => {
+    if (!normalizedQuery) {
+      return workspace.notes;
+    }
+    return workspace.notes.filter(
+      (n) =>
+        n.content.toLowerCase().includes(normalizedQuery) ||
+        (n.title ?? '').toLowerCase().includes(normalizedQuery) ||
+        n.authorName.toLowerCase().includes(normalizedQuery),
+    );
+  }, [normalizedQuery, workspace.notes]);
 
   const stepSelectedMemory = (delta: -1 | 1) => {
     if (!selectedMemory || filteredMemories.length <= 1) {
@@ -457,6 +489,23 @@ export function MemoriesModule({
         })}
       </div>
 
+      {/* Quick Search Bar */}
+      {subView !== 'music' && (
+        <div className="relative">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              subView === 'memories'
+                ? 'Buscar recuerdos por título, historia o lugar...'
+                : 'Buscar notas o cartas...'
+            }
+            className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--aura-accent)]/60"
+          />
+        </div>
+      )}
+
       {subView === 'memories' && (
         <div key="tab-memories" className="animate-chapter-enter space-y-5">
           {/* Álbumes */}
@@ -499,17 +548,30 @@ export function MemoriesModule({
           </div>
 
           {selectedAlbum && (
-            <div className="flex items-center justify-between rounded-2xl border border-[var(--aura-accent)]/40 bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
-              <span>
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--aura-accent)]/40 bg-[var(--bg-surface)] px-3.5 py-2 text-xs">
+              <span className="truncate">
                 Álbum: <strong>{selectedAlbum.title}</strong>
               </span>
-              <button
-                type="button"
-                onClick={() => setSelectedAlbumId(null)}
-                className="text-[var(--aura-accent)]"
-              >
-                Ver todos ✕
-              </button>
+              <div className="flex shrink-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditAlbumTitle(selectedAlbum.title);
+                    setEditAlbumSubtitle(selectedAlbum.subtitle);
+                    setShowEditAlbumSheet(true);
+                  }}
+                  className="font-medium text-white/75 hover:text-white"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAlbumId(null)}
+                  className="text-[var(--aura-accent)]"
+                >
+                  Ver todos ✕
+                </button>
+              </div>
             </div>
           )}
 
@@ -619,9 +681,9 @@ export function MemoriesModule({
 
       {subView === 'notes' && (
         <div key="tab-notes" className="animate-chapter-enter space-y-4">
-          {workspace.notes.length > 0 ? (
+          {filteredNotes.length > 0 ? (
             <div className="columns-2 gap-3 space-y-3">
-              {workspace.notes.map((note, idx) => {
+              {filteredNotes.map((note, idx) => {
                 const isFutureLocked =
                   Boolean(note.unlockAt) &&
                   (note.unlockAt ?? '').slice(0, 10) > todayIso;
@@ -1126,6 +1188,7 @@ export function MemoriesModule({
                             setEditStory(selectedMemory.story);
                             setEditLocation(selectedMemory.location ?? '');
                             setEditDate(selectedMemory.memoryDate);
+                            setEditAlbumId(selectedMemory.albumId ?? '');
                           }
                           setIsEditingMemory((prev) => !prev);
                         }}
@@ -1255,6 +1318,14 @@ export function MemoriesModule({
                           placeholder="Historia del recuerdo..."
                           className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-sm outline-none"
                         />
+                        {workspace.albums.length > 0 && (
+                          <CustomSelect
+                            label="Álbum"
+                            value={editAlbumId}
+                            options={albumSelectOptions}
+                            onChange={setEditAlbumId}
+                          />
+                        )}
                         <div className="flex gap-2">
                           <PillButton
                             fullWidth
@@ -1267,6 +1338,7 @@ export function MemoriesModule({
                                   story: editStory,
                                   location: editLocation || undefined,
                                   memoryDate: editDate,
+                                  albumId: editAlbumId || null,
                                 })
                                 .then(() => setIsEditingMemory(false))
                                 .finally(() => setIsUpdatingMemory(false));
@@ -1472,6 +1544,62 @@ export function MemoriesModule({
             </PillButton>
           </div>
         </div>
+      </BottomSheet>
+      {/* BottomSheet: Edit / Delete Album */}
+      <BottomSheet
+        isOpen={showEditAlbumSheet && Boolean(selectedAlbum)}
+        title="Editar álbum"
+        size="form"
+        onClose={() => setShowEditAlbumSheet(false)}
+      >
+        {selectedAlbum && (
+          <div className="space-y-4">
+            <input
+              type="text"
+              value={editAlbumTitle}
+              onChange={(e) => setEditAlbumTitle(e.target.value)}
+              placeholder="Nombre del álbum"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+            />
+            <input
+              type="text"
+              value={editAlbumSubtitle}
+              onChange={(e) => setEditAlbumSubtitle(e.target.value)}
+              placeholder="Subtítulo (opcional)"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+            />
+            <div className="flex gap-2">
+              <PillButton
+                fullWidth
+                disabled={!editAlbumTitle.trim() || isUpdatingAlbum}
+                onClick={() => {
+                  setIsUpdatingAlbum(true);
+                  void actions
+                    .updateAlbum(selectedAlbum.id, {
+                      title: editAlbumTitle,
+                      subtitle: editAlbumSubtitle || undefined,
+                    })
+                    .then(() => setShowEditAlbumSheet(false))
+                    .finally(() => setIsUpdatingAlbum(false));
+                }}
+              >
+                {isUpdatingAlbum ? 'Guardando...' : 'Guardar álbum'}
+              </PillButton>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = selectedAlbum.id;
+                  setShowEditAlbumSheet(false);
+                  setSelectedAlbumId(null);
+                  void actions.deleteAlbum(id);
+                }}
+                className="shrink-0 rounded-full border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-300"
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
+        )}
       </BottomSheet>
     </section>
   );

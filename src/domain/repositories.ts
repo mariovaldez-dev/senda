@@ -103,6 +103,7 @@ export interface ICoupleWorkspaceRepository {
       readonly story: string;
       readonly location?: string;
       readonly memoryDate: string;
+      readonly albumId?: string | null;
     },
   ): Promise<void>;
   deleteMemory(memoryId: string): Promise<void>;
@@ -111,6 +112,13 @@ export interface ICoupleWorkspaceRepository {
   reactToNote(noteId: string, reaction: string | null): Promise<void>;
   deleteImportantDate(dateId: string): Promise<void>;
   deleteGiftIdea(giftId: string): Promise<void>;
+  deleteWishCapsule(wishId: string): Promise<void>;
+  updateAlbum(
+    albumId: string,
+    patch: { readonly title: string; readonly subtitle?: string },
+  ): Promise<void>;
+  deleteAlbum(albumId: string): Promise<void>;
+  answerMiniGame(gameId: string, selectedOption: string): Promise<void>;
 }
 
 export interface IMusicGateway {

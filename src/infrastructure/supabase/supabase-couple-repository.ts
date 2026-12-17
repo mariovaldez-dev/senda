@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Album3D,
   AuraId,
+  CoupleGameAnswer,
   CouplePlan,
   CoupleSpace,
   CoupleSpacePreview,
@@ -108,6 +109,7 @@ export class SupabaseCoupleWorkspaceRepository
       tracksRes,
       wishesRes,
       plansRes,
+      gameAnswersRes,
     ] = await Promise.all([
       this.client.from('profiles').select('*').eq('id', user.id).single(),
       this.client.from('couple_spaces').select('*').eq('id', spaceId).single(),
@@ -160,6 +162,10 @@ export class SupabaseCoupleWorkspaceRepository
         .eq('couple_space_id', spaceId)
         .order('is_completed', { ascending: true })
         .order('created_at', { ascending: false }),
+      this.client
+        .from('couple_game_answers')
+        .select('*')
+        .eq('couple_space_id', spaceId),
     ]);
 
     if (profileRes.error || spaceRes.error || !profileRes.data || !spaceRes.data) {
@@ -333,6 +339,32 @@ export class SupabaseCoupleWorkspaceRepository
       createdAt: row.created_at as string,
     }));
 
+    const rawGameRows = (gameAnswersRes.data ?? []) as ReadonlyArray<{
+      readonly game_id: string;
+      readonly user_id: string;
+      readonly selected_option: string;
+    }>;
+    const gameIds = Array.from(new Set(rawGameRows.map((r) => r.game_id)));
+    const gameAnswers: CoupleGameAnswer[] = gameIds.map((gameId) => {
+      const mine = rawGameRows.find(
+        (r) => r.game_id === gameId && r.user_id === user.id,
+      );
+      const partner = rawGameRows.find(
+        (r) => r.game_id === gameId && r.user_id !== user.id,
+      );
+      const isUnlocked = Boolean(mine && partner);
+      return {
+        gameId,
+        myOption: mine?.selected_option,
+        partnerOption: isUnlocked ? partner?.selected_option : undefined,
+        partnerName: partnerName ?? 'Tu pareja',
+        isUnlocked,
+        isMatched: Boolean(
+          isUnlocked && mine?.selected_option === partner?.selected_option,
+        ),
+      };
+    });
+
     return {
       profile,
       space,
@@ -345,6 +377,7 @@ export class SupabaseCoupleWorkspaceRepository
       sharedTracks,
       wishCapsules,
       plans,
+      gameAnswers,
     };
   }
 
@@ -910,6 +943,7 @@ export class SupabaseCoupleWorkspaceRepository
       readonly story: string;
       readonly location?: string;
       readonly memoryDate: string;
+      readonly albumId?: string | null;
     },
   ): Promise<void> {
     const userId = await this.getAuthenticatedUserId();
@@ -917,14 +951,18 @@ export class SupabaseCoupleWorkspaceRepository
     if (!spaceId) {
       return;
     }
+    const updatePayload: Record<string, string | null> = {
+      title: patch.title.trim(),
+      story: patch.story.trim(),
+      location: patch.location?.trim() || null,
+      memory_date: patch.memoryDate,
+    };
+    if (patch.albumId !== undefined) {
+      updatePayload.album_id = patch.albumId || null;
+    }
     const { error } = await this.client
       .from('memories')
-      .update({
-        title: patch.title.trim(),
-        story: patch.story.trim(),
-        location: patch.location?.trim() || null,
-        memory_date: patch.memoryDate,
-      })
+      .update(updatePayload)
       .eq('id', memoryId)
       .eq('couple_space_id', spaceId);
     if (error) {
@@ -1020,5 +1058,73 @@ export class SupabaseCoupleWorkspaceRepository
       .delete()
       .eq('id', giftId)
       .eq('couple_space_id', spaceId);
+  }
+
+  async deleteWishCapsule(wishId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('wish_capsules')
+      .delete()
+      .eq('id', wishId)
+      .eq('couple_space_id', spaceId);
+  }
+
+  async updateAlbum(
+    albumId: string,
+    patch: { readonly title: string; readonly subtitle?: string },
+  ): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    const { error } = await this.client
+      .from('albums_3d')
+      .update({
+        title: patch.title.trim(),
+        subtitle: patch.subtitle?.trim() || null,
+      })
+      .eq('id', albumId)
+      .eq('couple_space_id', spaceId);
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  async deleteAlbum(albumId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('albums_3d')
+      .delete()
+      .eq('id', albumId)
+      .eq('couple_space_id', spaceId);
+  }
+
+  async answerMiniGame(gameId: string, selectedOption: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    const { error } = await this.client.from('couple_game_answers').upsert(
+      {
+        couple_space_id: spaceId,
+        game_id: gameId,
+        user_id: userId,
+        selected_option: selectedOption,
+      },
+      { onConflict: 'couple_space_id,game_id,user_id' },
+    );
+    if (error) {
+      throw new Error(error.message);
+    }
   }
 }

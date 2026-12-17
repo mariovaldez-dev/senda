@@ -7,7 +7,11 @@ import {
   useTransform,
 } from 'motion/react';
 import { useState } from 'react';
-import type { CoupleWorkspaceSnapshot, DailyPrompt } from '@/domain/entities';
+import type {
+  CoupleGameAnswer,
+  CoupleWorkspaceSnapshot,
+  DailyPrompt,
+} from '@/domain/entities';
 import { AuraMeshBackdrop } from '@/presentation/components/atoms/AuraMeshBackdrop';
 import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
@@ -58,6 +62,7 @@ interface SwipeableGameCardProps {
   readonly card: CoupleGameCard;
   readonly indexLabel: string;
   readonly selectedOption: string | null;
+  readonly gameAnswer?: CoupleGameAnswer;
   readonly onSelectOption: (opt: string) => void;
   readonly onNext: () => void;
 }
@@ -66,6 +71,7 @@ function SwipeableGameCard({
   card,
   indexLabel,
   selectedOption,
+  gameAnswer,
   onSelectOption,
   onNext,
 }: SwipeableGameCardProps) {
@@ -100,29 +106,64 @@ function SwipeableGameCard({
           </span>
         </div>
 
-        <h3 className="font-display text-2xl font-semibold leading-snug">
+        <h3 className="text-2xl font-semibold leading-snug tracking-tight">
           {card.prompt}
         </h3>
 
         <div className="space-y-2.5">
           {card.options.map((option) => {
-            const isSelected = selectedOption === option;
+            const isSelected = (gameAnswer?.myOption ?? selectedOption) === option;
+            const isPartnerPick =
+              gameAnswer?.isUnlocked && gameAnswer.partnerOption === option;
             return (
               <button
                 key={option}
                 type="button"
                 onClick={() => onSelectOption(option)}
-                className={`w-full rounded-2xl border px-4 py-3.5 text-left text-sm font-medium transition-all active:scale-[0.98] ${
+                className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 text-left text-sm font-medium transition-all active:scale-[0.98] ${
                   isSelected
                     ? 'border-[var(--ink-primary)] bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] hover:border-[var(--aura-accent)]/50'
                 }`}
               >
-                {option}
+                <span>{option}</span>
+                {isPartnerPick && (
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      isSelected
+                        ? 'bg-black/15 text-black'
+                        : 'bg-[#F2A388]/20 text-[#F2A388]'
+                    }`}
+                  >
+                    {gameAnswer.partnerName}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
+
+        {gameAnswer && (
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-center text-xs">
+            {gameAnswer.isUnlocked ? (
+              <span
+                className={
+                  gameAnswer.isMatched
+                    ? 'font-semibold text-emerald-300'
+                    : 'text-[var(--ink-secondary)]'
+                }
+              >
+                {gameAnswer.isMatched
+                  ? 'Coincidieron en esta ronda'
+                  : `${gameAnswer.partnerName} eligió otra opción`}
+              </span>
+            ) : (
+              <span className="text-[var(--ink-secondary)]">
+                Esperando a que {gameAnswer.partnerName} elija
+              </span>
+            )}
+          </div>
+        )}
 
         <PillButton fullWidth variant="glass" onClick={onNext}>
           Siguiente ronda →
@@ -134,7 +175,9 @@ function SwipeableGameCard({
 
 interface PromptsModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
+  readonly initialTab?: PromptsTab;
   readonly onAnswerPrompt: (promptId: string, answer: string) => Promise<void>;
+  readonly onAnswerGame: (gameId: string, option: string) => Promise<void>;
   readonly onDoneToHome: () => void;
 }
 
@@ -143,10 +186,12 @@ interface PromptsModuleProps {
  */
 export function PromptsModule({
   workspace,
+  initialTab = 'daily',
   onAnswerPrompt,
+  onAnswerGame,
   onDoneToHome,
 }: PromptsModuleProps) {
-  const [tab, setTab] = useState<PromptsTab>('daily');
+  const [tab, setTab] = useState<PromptsTab>(initialTab);
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
   const [draftAnswer, setDraftAnswer] = useState('');
   const [completedPrompt, setCompletedPrompt] = useState<DailyPrompt | null>(
@@ -455,7 +500,13 @@ export function PromptsModule({
               card={currentGame}
               indexLabel={`${(gameIndex % MINI_GAME_CARDS.length) + 1} / ${MINI_GAME_CARDS.length}`}
               selectedOption={selectedGameOption}
-              onSelectOption={setSelectedGameOption}
+              gameAnswer={workspace.gameAnswers?.find(
+                (g) => g.gameId === currentGame.id,
+              )}
+              onSelectOption={(opt) => {
+                setSelectedGameOption(opt);
+                void onAnswerGame(currentGame.id, opt);
+              }}
               onNext={() => {
                 setSelectedGameOption(null);
                 setGameIndex((prev) => prev + 1);
