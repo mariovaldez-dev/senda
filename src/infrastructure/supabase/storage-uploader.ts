@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createSupabaseBrowserClient } from './browser-client';
 import { isSupabaseConfigured } from './env';
 
@@ -7,7 +8,85 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/webp',
 ]);
-const SIGNED_URL_TTL_SECONDS = 3600;
+const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 7;
+
+/**
+ * Extracts the internal `couple-media` object path from an existing (possibly expired)
+ * Supabase signed/public URL or raw storage path.
+ */
+export function extractCoupleMediaPath(
+  value?: string | null,
+): string | null {
+  if (!value || value.startsWith('data:') || value.startsWith('/')) {
+    return null;
+  }
+  const match = value.match(
+    /\/storage\/v1\/object\/(?:sign|public|authenticated)\/couple-media\/([^?]+)/,
+  );
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+  if (!value.startsWith('http://') && !value.startsWith('https://')) {
+    return value;
+  }
+  return null;
+}
+
+/**
+ * Batch-generates fresh 7-day signed URLs for all `couple-media` items in a workspace
+ * so photos, doodles, and voice notes never break after 1 hour.
+ */
+export async function resolveCoupleMediaUrls(
+  client: SupabaseClient,
+  rawUrls: ReadonlyArray<string | undefined | null>,
+): Promise<(url?: string) => string | undefined> {
+  const pathByRaw = new Map<string, string>();
+  const uniquePaths = new Set<string>();
+
+  for (const raw of rawUrls) {
+    if (!raw) {
+      continue;
+    }
+    const path = extractCoupleMediaPath(raw);
+    if (path) {
+      pathByRaw.set(raw, path);
+      uniquePaths.add(path);
+    }
+  }
+
+  if (uniquePaths.size === 0) {
+    return (url) => url ?? undefined;
+  }
+
+  const signedByPath = new Map<string, string>();
+  try {
+    const { data, error } = await client.storage
+      .from('couple-media')
+      .createSignedUrls(Array.from(uniquePaths), SIGNED_URL_TTL_SECONDS);
+
+    if (!error && data) {
+      for (const entry of data) {
+        if (entry.path && entry.signedUrl) {
+          signedByPath.set(entry.path, entry.signedUrl);
+        }
+      }
+    }
+  } catch {
+    // Keep original URLs if batch signing fails
+  }
+
+  return (url) => {
+    if (!url) {
+      return undefined;
+    }
+    const path = pathByRaw.get(url);
+    return (path ? signedByPath.get(path) : undefined) ?? url;
+  };
+}
 
 /**
  * Validates, compresses, and uploads an image to Supabase Storage (`couple-media`)

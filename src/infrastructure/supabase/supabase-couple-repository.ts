@@ -28,6 +28,7 @@ import type {
   JoinCoupleSpaceInput,
 } from '@/domain/repositories';
 import { createSupabaseBrowserClient } from './browser-client';
+import { resolveCoupleMediaUrls } from './storage-uploader';
 
 interface SpaceRow {
   readonly id: string;
@@ -226,13 +227,26 @@ export class SupabaseCoupleWorkspaceRepository
       currentMood: p.current_mood ?? undefined,
     };
 
+    const rawMemories = memoriesRes.data ?? [];
+    const rawNotes = notesRes.data ?? [];
+    const rawDates = datesRes.data ?? [];
+
+    const resolveMediaUrl = await resolveCoupleMediaUrls(this.client, [
+      s.cover_photo_url,
+      ...rawMemories.map((r) => r.photo_url as string | undefined),
+      ...rawMemories.map((r) => (r.before_photo_url as string | null) ?? undefined),
+      ...rawNotes.map((r) => (r.doodle_url as string | null) ?? undefined),
+      ...rawNotes.map((r) => (r.audio_url as string | null) ?? undefined),
+      ...rawDates.map((r) => (r.photo_url as string | null) ?? undefined),
+    ]);
+
     const space: CoupleSpace = {
       id: s.id,
       inviteCode: s.invite_code,
       spaceName: s.space_name,
       anniversaryDate: s.anniversary_date,
       relationshipStatus: s.relationship_status,
-      coverPhotoUrl: s.cover_photo_url ?? undefined,
+      coverPhotoUrl: resolveMediaUrl(s.cover_photo_url ?? undefined),
       sharedInterests: s.shared_interests ?? [],
       plan: s.plan,
       streakDays: s.streak_days,
@@ -244,14 +258,17 @@ export class SupabaseCoupleWorkspaceRepository
       lastPulseNote: s.last_pulse_note ?? undefined,
     };
 
-    const memories: Memory[] = (memoriesRes.data ?? []).map((row) => ({
+    const memories: Memory[] = rawMemories.map((row) => ({
       id: row.id as string,
       coupleSpaceId: row.couple_space_id as string,
       albumId: (row.album_id as string | null) ?? undefined,
       title: row.title as string,
       story: (row.story as string) ?? '',
-      photoUrl: row.photo_url as string,
-      beforePhotoUrl: (row.before_photo_url as string | null) ?? undefined,
+      photoUrl:
+        resolveMediaUrl(row.photo_url as string) ?? (row.photo_url as string),
+      beforePhotoUrl: resolveMediaUrl(
+        (row.before_photo_url as string | null) ?? undefined,
+      ),
       tag: row.tag as Memory['tag'],
       moodColor: (row.mood_color as string) ?? '#F2A388',
       location: (row.location as string | null) ?? undefined,
@@ -272,7 +289,7 @@ export class SupabaseCoupleWorkspaceRepository
       itemCount: memories.filter((m) => m.albumId === row.id).length,
     }));
 
-    const notes: Note[] = (notesRes.data ?? []).map((row) => ({
+    const notes: Note[] = rawNotes.map((row) => ({
       id: row.id as string,
       coupleSpaceId: row.couple_space_id as string,
       authorId: row.author_id as string,
@@ -284,8 +301,8 @@ export class SupabaseCoupleWorkspaceRepository
       content: row.content as string,
       isPinned: Boolean(row.is_pinned),
       unlockAt: (row.unlock_at as string | null) ?? undefined,
-      audioUrl: (row.audio_url as string | null) ?? undefined,
-      doodleUrl: (row.doodle_url as string | null) ?? undefined,
+      audioUrl: resolveMediaUrl((row.audio_url as string | null) ?? undefined),
+      doodleUrl: resolveMediaUrl((row.doodle_url as string | null) ?? undefined),
       reaction: (row.reaction as string | null) ?? undefined,
       createdAt: row.created_at as string,
     }));
@@ -316,13 +333,13 @@ export class SupabaseCoupleWorkspaceRepository
       };
     });
 
-    const importantDates: ImportantDate[] = (datesRes.data ?? []).map((row) => ({
+    const importantDates: ImportantDate[] = rawDates.map((row) => ({
       id: row.id as string,
       coupleSpaceId: row.couple_space_id as string,
       title: row.title as string,
       targetDate: row.target_date as string,
       category: row.category as ImportantDate['category'],
-      photoUrl: (row.photo_url as string | null) ?? undefined,
+      photoUrl: resolveMediaUrl((row.photo_url as string | null) ?? undefined),
     }));
 
     const giftIdeas: GiftIdea[] = (giftsRes.data ?? []).map((row) => ({
