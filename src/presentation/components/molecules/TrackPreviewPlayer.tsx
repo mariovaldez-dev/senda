@@ -9,6 +9,7 @@ import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 interface TrackPreviewPlayerProps {
   readonly track: SharedTrack;
   readonly preferredApp: MusicAppId;
+  readonly currentUserName?: string;
 }
 
 /**
@@ -17,6 +18,7 @@ interface TrackPreviewPlayerProps {
 export function TrackPreviewPlayer({
   track,
   preferredApp,
+  currentUserName,
 }: TrackPreviewPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -88,8 +90,12 @@ export function TrackPreviewPlayer({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--aura-accent)]">
-            DEDICADA POR {track.dedicatedByName}
+          <p className="text-[11px] font-medium text-[var(--aura-accent)]">
+            {currentUserName &&
+            track.dedicatedByName.trim().toLowerCase() ===
+              currentUserName.trim().toLowerCase()
+              ? 'Dedicaste esta canción'
+              : `${track.dedicatedByName} te dedicó`}
           </p>
           <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
             {track.trackName}

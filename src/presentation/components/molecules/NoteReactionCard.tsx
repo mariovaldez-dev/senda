@@ -12,6 +12,7 @@ interface NoteReactionCardProps {
   readonly backgroundColor: string;
   readonly staggerIndex: number;
   readonly onReact: (reaction: string | null) => Promise<void>;
+  readonly onOpenPreview?: () => void;
   readonly children: ReactNode;
 }
 
@@ -24,6 +25,7 @@ export function NoteReactionCard({
   backgroundColor,
   staggerIndex,
   onReact,
+  onOpenPreview,
   children,
 }: NoteReactionCardProps) {
   const [showPicker, setShowPicker] = useState(false);
@@ -31,6 +33,7 @@ export function NoteReactionCard({
   const [customEmoji, setCustomEmoji] = useState('');
 
   const pressTimerRef = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
   const startPosRef = useRef<{ readonly x: number; readonly y: number } | null>(
     null,
   );
@@ -82,8 +85,10 @@ export function NoteReactionCard({
       return;
     }
     clearPressTimer();
+    longPressedRef.current = false;
     startPosRef.current = { x: clientX, y: clientY };
     pressTimerRef.current = window.setTimeout(() => {
+      longPressedRef.current = true;
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate(12);
       }
@@ -127,6 +132,22 @@ export function NoteReactionCard({
   return (
     <div
       ref={cardRef}
+      onClick={(e) => {
+        if (longPressedRef.current) {
+          longPressedRef.current = false;
+          return;
+        }
+        if (disabled || showPicker || !onOpenPreview) {
+          return;
+        }
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest('button, input, audio')
+        ) {
+          return;
+        }
+        onOpenPreview();
+      }}
       onPointerDown={(e) => handleStartPress(e.target, e.clientX, e.clientY)}
       onPointerUp={clearPressTimer}
       onPointerCancel={clearPressTimer}
@@ -143,7 +164,9 @@ export function NoteReactionCard({
           backgroundColor,
         } as CSSProperties
       }
-      className="animate-stagger-item relative break-inside-avoid select-none space-y-2.5 rounded-[20px] border border-white/10 p-4"
+      className={`animate-stagger-item relative break-inside-avoid select-none space-y-2.5 rounded-[20px] border border-white/10 p-4 ${
+        onOpenPreview && !disabled ? 'cursor-pointer' : ''
+      }`}
     >
       {/* Floating FB-style Reaction Dock */}
       <AnimatePresence>

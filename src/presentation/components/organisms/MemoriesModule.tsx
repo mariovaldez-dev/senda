@@ -12,6 +12,7 @@ import type {
 import type { MusicSearchResult } from '@/domain/repositories';
 import { ITunesMusicGateway } from '@/infrastructure/music/itunes-music-gateway';
 import {
+  uploadCoupleDoodle,
   uploadCoupleImage,
   uploadCoupleVoiceNote,
 } from '@/infrastructure/supabase/storage-uploader';
@@ -25,7 +26,11 @@ import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
 import { Spinner } from '@/presentation/components/atoms/Spinner';
+import { DoodleCanvas } from '@/presentation/components/molecules/DoodleCanvas';
+import { NotePreviewModal } from '@/presentation/components/molecules/NotePreviewModal';
 import { NoteReactionCard } from '@/presentation/components/molecules/NoteReactionCard';
+import { PlaceAutocompleteInput } from '@/presentation/components/molecules/PlaceAutocompleteInput';
+import { PlacesPassportMap } from '@/presentation/components/molecules/PlacesPassportMap';
 import {
   VoiceNotePlayer,
   VoiceNoteRecorder,
@@ -34,7 +39,18 @@ import { shareMemoryStoryCard } from '@/presentation/lib/share-memory-card';
 import { Folder3DCard } from '@/presentation/components/molecules/Folder3DCard';
 import { TrackPreviewPlayer } from '@/presentation/components/molecules/TrackPreviewPlayer';
 
-type SubView = 'memories' | 'notes' | 'music';
+export type MemoriesSubView = 'hub' | 'memories' | 'notes' | 'music' | 'places';
+type NoteFilter = 'all' | 'pinned' | 'doodle' | 'audio';
+
+const NOTE_FILTER_OPTIONS: ReadonlyArray<{
+  readonly id: NoteFilter;
+  readonly label: string;
+}> = [
+  { id: 'all', label: 'Todas' },
+  { id: 'pinned', label: 'Fijadas' },
+  { id: 'doodle', label: 'Con dibujo' },
+  { id: 'audio', label: 'Con audio' },
+];
 
 const TAG_FILTERS: ReadonlyArray<{
   readonly id: 'all' | MemoryTag;
@@ -79,20 +95,22 @@ const NOTE_CARD_COLORS: ReadonlyArray<{
 interface MemoriesModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
   readonly actions: CoupleWorkspaceActions;
-  readonly initialSubView?: SubView;
+  readonly initialSubView?: MemoriesSubView;
 }
 
 /**
- * M4.0–M4.3 Shared Memories (BottomSheets, Stagger Motion, Storage Upload, CustomSelects).
+ * M4.0–M4.3 Shared Memories Hub & focused submodules.
  */
 export function MemoriesModule({
   workspace,
   actions,
-  initialSubView = 'memories',
+  initialSubView = 'hub',
 }: MemoriesModuleProps) {
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
-  const [subView, setSubView] = useState<SubView>(initialSubView);
+  const [subView, setSubView] = useState<MemoriesSubView>(initialSubView);
+  const [showSearchBar, setShowSearchBar] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>('all');
   const [tagFilter, setTagFilter] = useState<'all' | MemoryTag>('all');
   const [placeFilter, setPlaceFilter] = useState<string | null>(null);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
@@ -102,6 +120,8 @@ export function MemoriesModule({
   const [editTitle, setEditTitle] = useState('');
   const [editStory, setEditStory] = useState('');
   const [editLocation, setEditLocation] = useState('');
+  const [editLatitude, setEditLatitude] = useState<number | null>(null);
+  const [editLongitude, setEditLongitude] = useState<number | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editAlbumId, setEditAlbumId] = useState('');
   const [showEditAlbumSheet, setShowEditAlbumSheet] = useState(false);
@@ -112,12 +132,17 @@ export function MemoriesModule({
   const [isSharingCard, setIsSharingCard] = useState(false);
   const [showHeartBurst, setShowHeartBurst] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [previewNoteId, setPreviewNoteId] = useState<string | null>(null);
   const lastTapRef = useRef<number>(0);
   const swipeStartXRef = useRef<number | null>(null);
 
   const selectedMemory = useMemo(
     () => workspace.memories.find((m) => m.id === selectedMemoryId) ?? null,
     [selectedMemoryId, workspace.memories],
+  );
+  const previewNote = useMemo(
+    () => workspace.notes.find((n) => n.id === previewNoteId) ?? null,
+    [previewNoteId, workspace.notes],
   );
 
   // BottomSheets
@@ -144,6 +169,10 @@ export function MemoriesModule({
   const [memTitle, setMemTitle] = useState('');
   const [memStory, setMemStory] = useState('');
   const [memLocation, setMemLocation] = useState('');
+  const [memLatitude, setMemLatitude] = useState<number | undefined>(undefined);
+  const [memLongitude, setMemLongitude] = useState<number | undefined>(
+    undefined,
+  );
   const [memDate, setMemDate] = useState(todayIso);
   const [memTag, setMemTag] = useState<MemoryTag>('especial');
   const [memAlbumId, setMemAlbumId] = useState<string>(
@@ -159,6 +188,7 @@ export function MemoriesModule({
   const [pinNote, setPinNote] = useState(true);
   const [unlockDate, setUnlockDate] = useState('');
   const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
+  const [doodleBlob, setDoodleBlob] = useState<Blob | null>(null);
 
   // Music search (M4.3)
   const musicGateway = useMemo(() => new ITunesMusicGateway(), []);
@@ -187,19 +217,44 @@ export function MemoriesModule({
     [workspace.albums],
   );
 
-  const placeCounts = useMemo(() => {
-    const map = new Map<string, number>();
+  const placeDetails = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        readonly place: string;
+        count: number;
+        coverUrl: string;
+        latestDate: string;
+      }
+    >();
     for (const item of workspace.memories) {
       const loc = item.location?.trim();
-      if (loc) {
-        map.set(loc, (map.get(loc) ?? 0) + 1);
+      if (!loc) {
+        continue;
+      }
+      const existing = map.get(loc);
+      if (existing) {
+        existing.count += 1;
+        if (item.memoryDate > existing.latestDate) {
+          existing.latestDate = item.memoryDate;
+          existing.coverUrl = item.photoUrl;
+        }
+      } else {
+        map.set(loc, {
+          place: loc,
+          count: 1,
+          coverUrl: item.photoUrl,
+          latestDate: item.memoryDate,
+        });
       }
     }
-    return Array.from(map.entries()).map(([place, count]) => ({
-      place,
-      count,
-    }));
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [workspace.memories]);
+
+  const placeCounts = useMemo(
+    () => placeDetails.map((p) => ({ place: p.place, count: p.count })),
+    [placeDetails],
+  );
 
   const activeFilterCount =
     (tagFilter !== 'all' ? 1 : 0) + (placeFilter ? 1 : 0);
@@ -236,16 +291,26 @@ export function MemoriesModule({
   ]);
 
   const filteredNotes = useMemo(() => {
-    if (!normalizedQuery) {
-      return workspace.notes;
-    }
-    return workspace.notes.filter(
-      (n) =>
+    return workspace.notes.filter((n) => {
+      if (noteFilter === 'pinned' && !n.isPinned) {
+        return false;
+      }
+      if (noteFilter === 'doodle' && !n.doodleUrl) {
+        return false;
+      }
+      if (noteFilter === 'audio' && !n.audioUrl) {
+        return false;
+      }
+      if (!normalizedQuery) {
+        return true;
+      }
+      return (
         n.content.toLowerCase().includes(normalizedQuery) ||
         (n.title ?? '').toLowerCase().includes(normalizedQuery) ||
-        n.authorName.toLowerCase().includes(normalizedQuery),
-    );
-  }, [normalizedQuery, workspace.notes]);
+        n.authorName.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [normalizedQuery, noteFilter, workspace.notes]);
 
   const stepSelectedMemory = (delta: -1 | 1) => {
     if (!selectedMemory || filteredMemories.length <= 1) {
@@ -337,12 +402,16 @@ export function MemoriesModule({
         tag: memTag,
         moodColor: memMoodColor,
         location: memLocation.trim() || undefined,
+        latitude: memLatitude,
+        longitude: memLongitude,
         memoryDate: memDate || todayIso,
         isFavorite: true,
       });
       setMemTitle('');
       setMemStory('');
       setMemLocation('');
+      setMemLatitude(undefined);
+      setMemLongitude(undefined);
       setMemPhotoUrl(null);
       setShowMemorySheet(false);
       showToast('✓ Recuerdo guardado');
@@ -352,29 +421,41 @@ export function MemoriesModule({
   };
 
   const handleCreateNote = async () => {
-    if ((!noteContent.trim() && !voiceBlob) || isSavingNote) {
+    if ((!noteContent.trim() && !voiceBlob && !doodleBlob) || isSavingNote) {
       return;
     }
     setIsSavingNote(true);
     try {
-      const audioUrl = voiceBlob
-        ? await uploadCoupleVoiceNote({
-          blob: voiceBlob,
-          coupleSpaceId: workspace.space.id,
-        })
-        : undefined;
+      const [audioUrl, doodleUrl] = await Promise.all([
+        voiceBlob
+          ? uploadCoupleVoiceNote({
+              blob: voiceBlob,
+              coupleSpaceId: workspace.space.id,
+            })
+          : Promise.resolve(undefined),
+        doodleBlob
+          ? uploadCoupleDoodle({
+              blob: doodleBlob,
+              coupleSpaceId: workspace.space.id,
+            })
+          : Promise.resolve(undefined),
+      ]);
       await actions.addNote({
         title: noteTitle.trim() || undefined,
         cardColor: noteColor,
-        content: noteContent.trim() || 'Nota de voz',
+        content:
+          noteContent.trim() ||
+          (doodleUrl ? 'Dibujo rápido' : 'Nota de voz'),
         isPinned: pinNote,
         unlockAt: unlockDate ? new Date(unlockDate).toISOString() : undefined,
         audioUrl,
+        doodleUrl,
       });
       setNoteTitle('');
       setNoteContent('');
       setUnlockDate('');
       setVoiceBlob(null);
+      setDoodleBlob(null);
       setShowNoteSheet(false);
       showToast('✓ Nota guardada');
     } finally {
@@ -422,7 +503,7 @@ export function MemoriesModule({
       setMusicResults([]);
       setMusicQuery('');
       setDedicationNote('');
-      showToast('✓ Canción dedicada');
+      showToast('✓ Canción enviada a su espacio');
     } finally {
       setDedicatingId(null);
     }
@@ -430,25 +511,96 @@ export function MemoriesModule({
 
   return (
     <section className="animate-chapter-enter space-y-5">
-      {/* Clean Header: Title + single "+" Action Sheet trigger */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold tracking-tight">
-          {subView === 'memories'
-            ? 'Recuerdos'
-            : subView === 'notes'
-              ? 'Notas'
-              : 'Música'}
-        </h2>
+      {/* Header: Hub title or Submodule back + optional search + "+" Action Sheet */}
+      {subView === 'hub' ? (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Recuerdos</h2>
+            <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+              Su archivo compartido de fotos, notas y música
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowActionSheet(true)}
+            aria-label="Crear nuevo elemento"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+          >
+            +
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSubView('hub');
+                setShowSearchBar(false);
+                setSearchQuery('');
+              }}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-sm text-[var(--ink-primary)]"
+              aria-label="Volver a Recuerdos"
+            >
+              ‹
+            </button>
+            <h2 className="truncate text-2xl font-bold tracking-tight">
+              {subView === 'memories'
+                ? 'Galería y Álbumes'
+                : subView === 'notes'
+                  ? 'Notas y Dibujos'
+                  : subView === 'places'
+                    ? 'Pasaporte de lugares'
+                    : 'Su soundtrack'}
+            </h2>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => setShowActionSheet(true)}
-          aria-label="Crear nuevo elemento"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
-        >
-          +
-        </button>
-      </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {(subView === 'memories' || subView === 'notes') && (
+              <button
+                type="button"
+                onClick={() =>
+                  setShowSearchBar((prev) => {
+                    if (prev) {
+                      setSearchQuery('');
+                    }
+                    return !prev;
+                  })
+                }
+                aria-label="Buscar"
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                  showSearchBar || searchQuery.trim().length > 0
+                    ? 'border-[var(--aura-accent)]/60 bg-[var(--aura-accent)]/15 text-[var(--ink-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowActionSheet(true)}
+              aria-label="Crear nuevo elemento"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
 
       {toastMessage && (
         <div className="animate-chapter-enter rounded-full border border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-center text-xs font-medium text-emerald-300">
@@ -456,53 +608,236 @@ export function MemoriesModule({
         </div>
       )}
 
-      {/* Full-width Segmented Control */}
-      <div className="grid grid-cols-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
-        {(
-          [
-            { id: 'memories', label: 'Fotos' },
-            { id: 'notes', label: 'Notas' },
-            { id: 'music', label: 'Música' },
-          ] as const
-        ).map((tab) => {
-          const active = subView === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubView(tab.id)}
-              className={`relative rounded-full py-2 font-medium transition-colors ${active
-                  ? 'font-semibold text-[var(--cta-ink)]'
-                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                }`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="memories-tab-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 rounded-full bg-[var(--cta-bg)]"
-                />
-              )}
-              <span className="relative z-10">{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* HUB VIEW */}
+      {subView === 'hub' && (
+        <div className="space-y-3">
+          {/* Featured Card: Galería y Álbumes */}
+          <button
+            type="button"
+            onClick={() => setSubView('memories')}
+            className="flex w-full items-center justify-between gap-4 rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.99]"
+          >
+            <div className="min-w-0 space-y-2">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F2A388]/15 text-[#F2A388]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <circle cx="8.5" cy="9.5" r="1.5" />
+                  <path d="M21 15l-4.5-4.5a2 2 0 0 0-2.8 0L6 18" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-base font-semibold text-[var(--ink-primary)]">
+                  Galería y Álbumes
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  {workspace.memories.length} recuerdos ·{' '}
+                  {workspace.albums.length} álbumes
+                </p>
+              </div>
+            </div>
 
-      {/* Quick Search Bar */}
-      {subView !== 'music' && (
-        <div className="relative">
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              subView === 'memories'
-                ? 'Buscar recuerdos por título, historia o lugar...'
-                : 'Buscar notas o cartas...'
-            }
-            className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--aura-accent)]/60"
+            {workspace.memories.length > 0 ? (
+              <div className="flex shrink-0 -space-x-2">
+                {workspace.memories.slice(0, 3).map((mem) => (
+                  <div
+                    key={mem.id}
+                    className="relative h-12 w-12 overflow-hidden rounded-2xl border-2 border-[var(--bg-surface)] bg-[var(--bg-elevated)]"
+                  >
+                    <MediaImage src={mem.photoUrl} alt={mem.title} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="text-sm text-[var(--ink-muted)]">›</span>
+            )}
+          </button>
+
+          {/* 2-Column Submodules */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setSubView('notes')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C4B5FD]/15 text-[#C4B5FD]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="8" y1="13" x2="16" y2="13" />
+                  <line x1="8" y1="17" x2="13" y2="17" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Notas y Dibujos
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {workspace.notes.length} notas compartidas
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubView('music')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#93C5FD]/15 text-[#93C5FD]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Su soundtrack
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {workspace.sharedTracks.length === 0
+                    ? 'Dedícale una canción'
+                    : `${workspace.sharedTracks.length} ${workspace.sharedTracks.length === 1 ? 'canción dedicada' : 'canciones dedicadas'}`}
+                </p>
+              </div>
+            </button>
+          </div>
+
+          {/* Pasaporte de lugares */}
+          <button
+            type="button"
+            onClick={() => setSubView('places')}
+            className="flex w-full items-center justify-between gap-3 rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="flex items-center gap-3.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21z" />
+                  <circle cx="12" cy="9.5" r="2.5" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Pasaporte de lugares
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {placeDetails.length === 0
+                    ? 'Guarda ubicaciones en sus recuerdos'
+                    : `${placeDetails.length} ${placeDetails.length === 1 ? 'lugar visitado' : 'lugares visitados'}`}
+                </p>
+              </div>
+            </div>
+            <span className="text-sm text-[var(--ink-muted)]">›</span>
+          </button>
+        </div>
+      )}
+
+      {/* Expandable Search Bar (only when toggled via header magnifying glass) */}
+      {(subView === 'memories' || subView === 'notes') &&
+        (showSearchBar || searchQuery.trim().length > 0) && (
+          <div className="animate-chapter-enter relative">
+            <input
+              type="search"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                subView === 'memories'
+                  ? 'Buscar recuerdos por título, historia o lugar...'
+                  : 'Buscar notas o cartas...'
+              }
+              className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] focus:border-[var(--aura-accent)]/60"
+            />
+          </div>
+        )}
+
+      {subView === 'places' && (
+        <div key="tab-places" className="animate-chapter-enter space-y-4">
+          <PlacesPassportMap
+            memories={workspace.memories}
+            onSelectMemory={(id) => setSelectedMemoryId(id)}
+            heightClass="h-64"
+            showEmptyMap
           />
+
+          {placeDetails.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3">
+              {placeDetails.map((item) => (
+                <button
+                  key={item.place}
+                  type="button"
+                  onClick={() => {
+                    setPlaceFilter(item.place);
+                    setSubView('memories');
+                  }}
+                  className="group relative h-44 overflow-hidden rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-left transition-transform active:scale-[0.98]"
+                >
+                  <MediaImage src={item.coverUrl} alt={item.place} />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+                  <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
+                    {item.count} {item.count === 1 ? 'foto' : 'fotos'}
+                  </span>
+                  <div className="absolute inset-x-3 bottom-3">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {item.place}
+                    </p>
+                    <p className="text-[10px] text-white/65">
+                      Última visita · {item.latestDate}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <GlassCard className="space-y-3 p-6 text-center">
+              <p className="text-sm font-semibold">Pasaporte vacío aún</p>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Agrega una ubicación o usa tu GPS al subir recuerdos para coleccionar sellos de sus lugares.
+              </p>
+              <PillButton onClick={() => setShowMemorySheet(true)}>
+                + Subir recuerdo con ubicación
+              </PillButton>
+            </GlassCard>
+          )}
         </div>
       )}
 
@@ -681,8 +1016,30 @@ export function MemoriesModule({
 
       {subView === 'notes' && (
         <div key="tab-notes" className="animate-chapter-enter space-y-4">
+          {workspace.notes.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-0.5">
+              {NOTE_FILTER_OPTIONS.map((opt) => {
+                const active = noteFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setNoteFilter(opt.id)}
+                    className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--ink-primary)] bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {filteredNotes.length > 0 ? (
-            <div className="columns-2 gap-3 space-y-3">
+            <div className="space-y-3">
               {filteredNotes.map((note, idx) => {
                 const isFutureLocked =
                   Boolean(note.unlockAt) &&
@@ -699,82 +1056,44 @@ export function MemoriesModule({
                     backgroundColor={bgTint}
                     staggerIndex={idx}
                     onReact={(next) => actions.reactToNote(note.id, next)}
+                    onOpenPreview={
+                      isFutureLocked
+                        ? undefined
+                        : () => setPreviewNoteId(note.id)
+                    }
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--aura-accent)]">
-                        {note.isPinned
-                          ? `Fijada · ${note.authorName}`
-                          : isFutureLocked
-                            ? 'Programada'
-                            : note.authorName}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[11px] font-medium text-[var(--aura-accent)]">
+                        {note.authorName}
                       </span>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void actions.togglePinNote(note.id)}
-                          className="text-[10px] text-[var(--ink-secondary)] hover:text-white"
-                        >
-                          {note.isPinned ? 'Desfijar' : 'Fijar'}
-                        </button>
-                        {!isFutureLocked && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirmDeleteId === note.id) {
-                                setConfirmDeleteId(null);
-                                void actions.deleteNote(note.id);
-                              } else {
-                                setConfirmDeleteId(note.id);
-                                window.setTimeout(
-                                  () =>
-                                    setConfirmDeleteId((prev) =>
-                                      prev === note.id ? null : prev,
-                                    ),
-                                  3000,
-                                );
-                              }
-                            }}
-                            aria-label="Eliminar nota"
-                            className={`flex items-center justify-center rounded-full border transition-colors ${confirmDeleteId === note.id
-                                ? 'border-rose-400 bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white'
-                                : 'h-6 w-6 border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
-                              }`}
-                          >
-                            {confirmDeleteId === note.id ? (
-                              'Confirmar'
-                            ) : (
-                              <svg
-                                width="11"
-                                height="11"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                aria-hidden="true"
-                              >
-                                <path d="M3 6h18" />
-                                <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                              </svg>
-                            )}
-                          </button>
-                        )}
-                      </div>
+                      {(note.isPinned || isFutureLocked) && (
+                        <span className="shrink-0 rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-[10px] font-medium text-white/80">
+                          {isFutureLocked ? 'Programada' : 'Fijada'}
+                        </span>
+                      )}
                     </div>
 
                     {note.title && !isFutureLocked && (
-                      <h3 className="text-sm font-bold leading-snug text-white">
+                      <h3 className="text-base font-bold leading-snug text-white">
                         {note.title}
                       </h3>
                     )}
 
-                    <p className="whitespace-pre-line text-xs leading-relaxed text-white/85">
+                    <p className="line-clamp-4 whitespace-pre-line text-sm leading-relaxed text-white/85">
                       {isFutureLocked
                         ? `Se desbloquea el ${note.unlockAt?.slice(0, 10)}`
                         : note.content}
                     </p>
+                    {note.doodleUrl && !isFutureLocked && (
+                      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#0C0C0F] p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={note.doodleUrl}
+                          alt="Dibujo compartido"
+                          className="h-36 w-full object-contain"
+                        />
+                      </div>
+                    )}
                     {note.audioUrl && !isFutureLocked && (
                       <VoiceNotePlayer src={note.audioUrl} />
                     )}
@@ -800,7 +1119,7 @@ export function MemoriesModule({
         <div key="tab-music" className="animate-chapter-enter space-y-4">
           <GlassCard className="space-y-3 p-4">
             <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-secondary)]">
-              BUSCAR CANCIÓN (PREVIEW 30S + DEEP LINKS)
+              DEDICAR UNA CANCIÓN
             </p>
             <div className="flex gap-2">
               <input
@@ -821,7 +1140,7 @@ export function MemoriesModule({
               type="text"
               value={dedicationNote}
               onChange={(e) => setDedicationNote(e.target.value)}
-              placeholder="Dedicatoria opcional..."
+              placeholder="¿Por qué se la dedicas? (opcional)"
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs outline-none"
             />
             {musicError && (
@@ -870,14 +1189,17 @@ export function MemoriesModule({
                   key={track.id}
                   track={track}
                   preferredApp={workspace.profile.preferredMusicApp}
+                  currentUserName={workspace.profile.displayName}
                 />
               ))}
             </div>
           ) : (
             <GlassCard className="p-5 text-center">
-              <p className="text-sm font-semibold">Sin canciones dedicadas aún</p>
+              <p className="text-sm font-semibold">
+                Aún no se dedican canciones
+              </p>
               <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                Busca arriba su canción favorita para escuchar 30s aquí mismo.
+                Busca una canción arriba y envíasela con una dedicatoria.
               </p>
             </GlassCard>
           )}
@@ -1024,20 +1346,27 @@ export function MemoriesModule({
             className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
           />
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <input
-              type="text"
+          <div className="space-y-2">
+            <PlaceAutocompleteInput
               value={memLocation}
-              onChange={(e) => setMemLocation(e.target.value)}
-              placeholder="Lugar (ej. Oaxaca)"
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+              onChangeText={(text) => {
+                setMemLocation(text);
+                setMemLatitude(undefined);
+                setMemLongitude(undefined);
+              }}
+              onSelectPlace={(place) => {
+                setMemLocation(place.location);
+                setMemLatitude(place.latitude);
+                setMemLongitude(place.longitude);
+              }}
+              placeholder="Lugar exacto (ej. Parque México, Oaxaca)"
             />
             <input
               type="date"
               value={memDate}
               onChange={(e) => setMemDate(e.target.value)}
               aria-label="Fecha del recuerdo"
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none"
             />
           </div>
 
@@ -1187,6 +1516,8 @@ export function MemoriesModule({
                             setEditTitle(selectedMemory.title);
                             setEditStory(selectedMemory.story);
                             setEditLocation(selectedMemory.location ?? '');
+                            setEditLatitude(selectedMemory.latitude ?? null);
+                            setEditLongitude(selectedMemory.longitude ?? null);
                             setEditDate(selectedMemory.memoryDate);
                             setEditAlbumId(selectedMemory.albumId ?? '');
                           }
@@ -1286,6 +1617,15 @@ export function MemoriesModule({
                             {selectedMemory.story}
                           </p>
                         </div>
+
+                        {typeof selectedMemory.latitude === 'number' &&
+                          typeof selectedMemory.longitude === 'number' && (
+                            <PlacesPassportMap
+                              memories={[selectedMemory]}
+                              heightClass="h-32"
+                              interactive={false}
+                            />
+                          )}
                       </>
                     ) : (
                       <div className="space-y-3">
@@ -1296,19 +1636,27 @@ export function MemoriesModule({
                           placeholder="Título del recuerdo"
                           className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-semibold outline-none"
                         />
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-2">
                           <input
                             type="date"
                             value={editDate}
                             onChange={(e) => setEditDate(e.target.value)}
-                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs outline-none"
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs outline-none"
                           />
-                          <input
-                            type="text"
+                          <PlaceAutocompleteInput
+                            compact
                             value={editLocation}
-                            onChange={(e) => setEditLocation(e.target.value)}
-                            placeholder="Lugar (opcional)"
-                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs outline-none"
+                            onChangeText={(text) => {
+                              setEditLocation(text);
+                              setEditLatitude(null);
+                              setEditLongitude(null);
+                            }}
+                            onSelectPlace={(place) => {
+                              setEditLocation(place.location);
+                              setEditLatitude(place.latitude);
+                              setEditLongitude(place.longitude);
+                            }}
+                            placeholder="Lugar exacto (opcional)"
                           />
                         </div>
                         <textarea
@@ -1337,6 +1685,8 @@ export function MemoriesModule({
                                   title: editTitle,
                                   story: editStory,
                                   location: editLocation || undefined,
+                                  latitude: editLatitude,
+                                  longitude: editLongitude,
                                   memoryDate: editDate,
                                   albumId: editAlbumId || null,
                                 })
@@ -1377,6 +1727,14 @@ export function MemoriesModule({
           </AnimatePresence>,
           document.body,
         )}
+      <NotePreviewModal
+        note={previewNote}
+        onClose={() => setPreviewNoteId(null)}
+        onReact={(id, next) => actions.reactToNote(id, next)}
+        onTogglePin={(id) => actions.togglePinNote(id)}
+        onDelete={(id) => actions.deleteNote(id)}
+      />
+
       {/* BottomSheet: Rich Note Editor */}
       <BottomSheet
         isOpen={showNoteSheet}
@@ -1427,6 +1785,8 @@ export function MemoriesModule({
 
           <VoiceNoteRecorder onRecorded={setVoiceBlob} />
 
+          <DoodleCanvas onChange={setDoodleBlob} />
+
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <label className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
               <input
@@ -1447,7 +1807,9 @@ export function MemoriesModule({
 
           <PillButton
             fullWidth
-            disabled={(!noteContent.trim() && !voiceBlob) || isSavingNote}
+            disabled={
+              (!noteContent.trim() && !voiceBlob && !doodleBlob) || isSavingNote
+            }
             onClick={() => void handleCreateNote()}
           >
             {isSavingNote ? (

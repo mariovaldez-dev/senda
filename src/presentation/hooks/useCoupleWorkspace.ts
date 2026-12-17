@@ -51,8 +51,9 @@ export interface CoupleWorkspaceActions {
     readonly isPinned: boolean;
     readonly unlockAt?: string;
     readonly audioUrl?: string;
+    readonly doodleUrl?: string;
   }) => Promise<void>;
-  readonly sendThinkingPulse: () => Promise<void>;
+  readonly sendThinkingPulse: (note?: string) => Promise<void>;
   readonly togglePinNote: (noteId: string) => Promise<void>;
   readonly answerPrompt: (promptId: string, answer: string) => Promise<void>;
   readonly addMemory: (
@@ -90,6 +91,8 @@ export interface CoupleWorkspaceActions {
       readonly title: string;
       readonly story: string;
       readonly location?: string;
+      readonly latitude?: number | null;
+      readonly longitude?: number | null;
       readonly memoryDate: string;
       readonly albumId?: string | null;
     },
@@ -110,6 +113,25 @@ export interface CoupleWorkspaceActions {
     gameId: string,
     selectedOption: string,
   ) => Promise<void>;
+  readonly addQuizQuestion: (input: {
+    readonly question: string;
+    readonly options: readonly string[];
+    readonly correctIndex: number;
+  }) => Promise<void>;
+  readonly answerQuizQuestion: (
+    quizId: string,
+    guessIndex: number,
+  ) => Promise<void>;
+  readonly deleteQuizQuestion: (quizId: string) => Promise<void>;
+  readonly addTracker: (title: string, lastEventAt?: string) => Promise<void>;
+  readonly resetTracker: (trackerId: string) => Promise<void>;
+  readonly deleteTracker: (trackerId: string) => Promise<void>;
+  readonly addCoupon: (input: {
+    readonly title: string;
+    readonly description?: string;
+  }) => Promise<void>;
+  readonly redeemCoupon: (couponId: string, title: string) => Promise<void>;
+  readonly deleteCoupon: (couponId: string) => Promise<void>;
 }
 
 /**
@@ -407,24 +429,30 @@ export function useCoupleWorkspace(): {
         await repository.addNote(input);
         await syncWorkspace();
         notifyPartner(
-          input.audioUrl
-            ? `${senderName} te envió una nota de voz`
-            : input.isPinned
-              ? `${senderName} fijó una nota en Inicio`
-              : `Nueva nota de ${senderName}`,
+          input.doodleUrl
+            ? `${senderName} te envió un dibujo`
+            : input.audioUrl
+              ? `${senderName} te envió una nota de voz`
+              : input.isPinned
+                ? `${senderName} fijó una nota en Inicio`
+                : `Nueva nota de ${senderName}`,
           input.audioUrl
             ? 'Escúchala cuando tengas un momento.'
-            : 'Abre Senda para leerla.',
+            : 'Abre Senda para verlo.',
           '/?tab=memories&sub=notes',
         );
       },
-      sendThinkingPulse: async () => {
+      sendThinkingPulse: async (note) => {
         if (!repository) {
           return;
         }
-        await repository.sendThinkingPulse();
+        await repository.sendThinkingPulse(note);
         await syncWorkspace();
-        notifyPartner('Pensando en ti', `${senderName} te mandó un toque.`);
+        notifyPartner(
+          `${senderName} está pensando en ti`,
+          note?.trim() ? note.trim() : 'Te mandó un toque desde Senda.',
+          '/?tab=home',
+        );
       },
       togglePinNote: async (noteId) => {
         if (!repository) {
@@ -490,8 +518,10 @@ export function useCoupleWorkspace(): {
         await repository.addSharedTrack(input);
         await syncWorkspace();
         notifyPartner(
-          `${senderName} te dedicó una canción`,
-          `"${input.trackName}" — ${input.artistName}`,
+          `${senderName} te dedicó ${input.trackName}`,
+          input.dedicationNote
+            ? `"${input.dedicationNote}" — ${input.artistName}`
+            : `${input.artistName} · Escúchala en Senda`,
           '/?tab=memories&sub=music',
         );
       },
@@ -623,6 +653,84 @@ export function useCoupleWorkspace(): {
           'Elige tu opción para ver si coincidieron.',
           '/?tab=prompts&sub=games',
         );
+      },
+      addQuizQuestion: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addQuizQuestion(input);
+        await syncWorkspace();
+        notifyPartner(
+          `${senderName} creó una pregunta de quiz`,
+          '¿Qué tanto conoces a tu pareja?',
+          '/?tab=prompts&sub=games',
+        );
+      },
+      answerQuizQuestion: async (quizId, guessIndex) => {
+        if (!repository) {
+          return;
+        }
+        await repository.answerQuizQuestion(quizId, guessIndex);
+        await syncWorkspace();
+      },
+      deleteQuizQuestion: async (quizId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteQuizQuestion(quizId);
+        await syncWorkspace();
+      },
+      addTracker: async (title, lastEventAt) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addTracker(title, lastEventAt);
+        await syncWorkspace();
+      },
+      resetTracker: async (trackerId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.resetTracker(trackerId);
+        await syncWorkspace();
+      },
+      deleteTracker: async (trackerId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteTracker(trackerId);
+        await syncWorkspace();
+      },
+      addCoupon: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addCoupon(input);
+        await syncWorkspace();
+        notifyPartner(
+          `${senderName} te regaló un vale`,
+          input.title,
+          '/?tab=dates&sub=coupons',
+        );
+      },
+      redeemCoupon: async (couponId, title) => {
+        if (!repository) {
+          return;
+        }
+        await repository.redeemCoupon(couponId);
+        await syncWorkspace();
+        notifyPartner(
+          `${senderName} canjeó tu vale`,
+          title,
+          '/?tab=dates&sub=coupons',
+        );
+      },
+      deleteCoupon: async (couponId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteCoupon(couponId);
+        await syncWorkspace();
       },
     }),
     [notifyPartner, repository, senderName, supabaseReady, syncWorkspace],

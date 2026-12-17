@@ -119,10 +119,54 @@ export async function uploadCoupleVoiceNote(params: {
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('No se pudo leer el audio.'));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
     reader.onload = () => resolve(String(reader.result));
     reader.readAsDataURL(blob);
   });
+}
+
+/**
+ * Uploads a PNG doodle drawing blob to Supabase Storage (`couple-media`).
+ */
+export async function uploadCoupleDoodle(params: {
+  readonly blob: Blob;
+  readonly coupleSpaceId?: string;
+}): Promise<string> {
+  const fallbackDataUrl = await blobToDataUrl(params.blob);
+  if (!isSupabaseConfigured() || !params.coupleSpaceId) {
+    return fallbackDataUrl;
+  }
+
+  try {
+    const client = createSupabaseBrowserClient();
+    const { data: authData } = await client.auth.getUser();
+    if (!authData.user) {
+      return fallbackDataUrl;
+    }
+
+    const filePath = `${params.coupleSpaceId}/doodles/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}.png`;
+
+    const { error: uploadError } = await client.storage
+      .from('couple-media')
+      .upload(filePath, params.blob, {
+        contentType: 'image/png',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      return fallbackDataUrl;
+    }
+
+    const { data: signed } = await client.storage
+      .from('couple-media')
+      .createSignedUrl(filePath, SIGNED_URL_TTL_SECONDS);
+
+    return signed?.signedUrl ?? fallbackDataUrl;
+  } catch {
+    return fallbackDataUrl;
+  }
 }
 
 function compressImageToJpeg(

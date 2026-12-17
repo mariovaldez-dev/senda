@@ -58,6 +58,7 @@ export interface CoupleSpace {
   readonly isPartnerConnected: boolean;
   readonly lastPulseBy?: string;
   readonly lastPulseAt?: string;
+  readonly lastPulseNote?: string;
 }
 
 export interface CoupleSpacePreview {
@@ -88,6 +89,8 @@ export interface Memory {
   readonly tag: MemoryTag;
   readonly moodColor: string;
   readonly location?: string;
+  readonly latitude?: number;
+  readonly longitude?: number;
   readonly memoryDate: string;
   readonly isFavorite: boolean;
 }
@@ -103,6 +106,7 @@ export interface Note {
   readonly isPinned: boolean;
   readonly unlockAt?: string;
   readonly audioUrl?: string;
+  readonly doodleUrl?: string;
   readonly reaction?: string;
   readonly createdAt: string;
 }
@@ -207,6 +211,49 @@ export interface CoupleGameAnswer {
   readonly isMatched: boolean;
 }
 
+export interface CoupleQuizQuestion {
+  readonly id: string;
+  readonly coupleSpaceId: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly isMine: boolean;
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly correctIndex: number;
+  readonly partnerGuessIndex?: number;
+  readonly isCorrect?: boolean;
+}
+
+export interface CoupleTracker {
+  readonly id: string;
+  readonly coupleSpaceId: string;
+  readonly title: string;
+  readonly lastEventAt: string;
+}
+
+export interface PastPromptEntry {
+  readonly id: string;
+  readonly question: string;
+  readonly category: string;
+  readonly promptDate: string;
+  readonly myAnswer?: string;
+  readonly partnerAnswer?: string;
+  readonly partnerName: string;
+}
+
+export interface CoupleCoupon {
+  readonly id: string;
+  readonly coupleSpaceId: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly createdBy: string;
+  readonly createdByName: string;
+  readonly redeemedBy?: string;
+  readonly redeemedByName?: string;
+  readonly redeemedAt?: string;
+  readonly createdAt: string;
+}
+
 export interface CoupleWorkspaceSnapshot {
   readonly profile: UserProfile;
   readonly space: CoupleSpace;
@@ -220,4 +267,8 @@ export interface CoupleWorkspaceSnapshot {
   readonly sharedTracks: readonly SharedTrack[];
   readonly wishCapsules: readonly WishCapsule[];
   readonly gameAnswers?: readonly CoupleGameAnswer[];
+  readonly quizzes?: readonly CoupleQuizQuestion[];
+  readonly trackers?: readonly CoupleTracker[];
+  readonly pastPrompts?: readonly PastPromptEntry[];
+  readonly coupons?: readonly CoupleCoupon[];
 }

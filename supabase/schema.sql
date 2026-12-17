@@ -518,3 +518,53 @@ create policy "couple_media_tenant_delete"
     bucket_id = 'couple-media'
     and public.is_couple_member(((storage.foldername(name))[1])::uuid)
   );
+
+
+-- ----------------------------------------------------------------------------
+-- 7. V0.4.0 EXTENSIONS (COUPONS, PULSE NOTE, MEMORY COORDINATES)
+-- ----------------------------------------------------------------------------
+alter table public.couple_spaces
+  add column if not exists last_pulse_note text;
+
+alter table public.memories
+  add column if not exists latitude double precision,
+  add column if not exists longitude double precision;
+
+create table if not exists public.couple_coupons (
+  id uuid primary key default gen_random_uuid(),
+  couple_space_id uuid not null references public.couple_spaces(id) on delete cascade,
+  title text not null,
+  description text,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  created_by_name text not null,
+  redeemed_by uuid references auth.users(id) on delete set null,
+  redeemed_by_name text,
+  redeemed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_couple_coupons_space_created
+  on public.couple_coupons (couple_space_id, created_at desc);
+
+alter table public.couple_coupons enable row level security;
+
+drop policy if exists "couple_coupons_select" on public.couple_coupons;
+create policy "couple_coupons_select"
+  on public.couple_coupons for select
+  using (public.is_couple_member(couple_space_id));
+
+drop policy if exists "couple_coupons_insert" on public.couple_coupons;
+create policy "couple_coupons_insert"
+  on public.couple_coupons for insert
+  with check (public.is_couple_member(couple_space_id));
+
+drop policy if exists "couple_coupons_update" on public.couple_coupons;
+create policy "couple_coupons_update"
+  on public.couple_coupons for update
+  using (public.is_couple_member(couple_space_id))
+  with check (public.is_couple_member(couple_space_id));
+
+drop policy if exists "couple_coupons_delete" on public.couple_coupons;
+create policy "couple_coupons_delete"
+  on public.couple_coupons for delete
+  using (public.is_couple_member(couple_space_id));

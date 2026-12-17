@@ -25,11 +25,18 @@ import {
   HeroCarousel,
   type HeroSlide,
 } from '@/presentation/components/molecules/HeroCarousel';
+import { NotePreviewModal } from '@/presentation/components/molecules/NotePreviewModal';
 import { TrackPreviewPlayer } from '@/presentation/components/molecules/TrackPreviewPlayer';
 import { VoiceNotePlayer } from '@/presentation/components/molecules/VoiceNoteRecorder';
 import { AccountProfileSheet } from '@/presentation/components/organisms/AccountProfileSheet';
-import { DatesCapsuleModule } from '@/presentation/components/organisms/DatesCapsuleModule';
-import { MemoriesModule } from '@/presentation/components/organisms/MemoriesModule';
+import {
+  DatesCapsuleModule,
+  type DatesSectionTab,
+} from '@/presentation/components/organisms/DatesCapsuleModule';
+import {
+  MemoriesModule,
+  type MemoriesSubView,
+} from '@/presentation/components/organisms/MemoriesModule';
 import { PromptsModule } from '@/presentation/components/organisms/PromptsModule';
 import { SpaceConfigModule } from '@/presentation/components/organisms/SpaceConfigModule';
 import { WrappedStoryEngine } from '@/presentation/components/organisms/WrappedStoryEngine';
@@ -51,16 +58,16 @@ interface CoupleWorkspaceShellProps {
 
 function readInitialDeepLink(): {
   readonly tab: DockTab;
-  readonly memoriesSub: 'memories' | 'notes' | 'music';
+  readonly memoriesSub: MemoriesSubView;
   readonly promptsSub: 'daily' | 'games';
-  readonly datesSub: 'dates' | 'plans' | 'capsules';
+  readonly datesSub: DatesSectionTab;
 } {
   if (typeof window === 'undefined') {
     return {
       tab: 'home',
-      memoriesSub: 'memories',
+      memoriesSub: 'hub',
       promptsSub: 'daily',
-      datesSub: 'dates',
+      datesSub: 'hub',
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -68,16 +75,25 @@ function readInitialDeepLink(): {
   const rawSub = params.get('sub');
   const tab: DockTab =
     rawTab === 'prompts' ||
-    rawTab === 'memories' ||
-    rawTab === 'dates' ||
-    rawTab === 'space'
+      rawTab === 'memories' ||
+      rawTab === 'dates' ||
+      rawTab === 'space'
       ? rawTab
       : 'home';
-  const memoriesSub =
-    rawSub === 'notes' || rawSub === 'music' ? rawSub : 'memories';
+  const memoriesSub: MemoriesSubView =
+    rawSub === 'notes' || rawSub === 'music' || rawSub === 'memories'
+      ? rawSub
+      : 'hub';
   const promptsSub = rawSub === 'games' ? 'games' : 'daily';
-  const datesSub =
-    rawSub === 'plans' || rawSub === 'capsules' ? rawSub : 'dates';
+  const datesSub: DatesSectionTab =
+    rawSub === 'plans' ||
+      rawSub === 'capsules' ||
+      rawSub === 'dates' ||
+      rawSub === 'calendar' ||
+      rawSub === 'trackers' ||
+      rawSub === 'coupons'
+      ? rawSub
+      : 'hub';
 
   return { tab, memoriesSub, promptsSub, datesSub };
 }
@@ -91,13 +107,13 @@ export function CoupleWorkspaceShell({
 }: CoupleWorkspaceShellProps) {
   const [initialLink] = useState(() => readInitialDeepLink());
   const [activeTab, setActiveTab] = useState<DockTab>(initialLink.tab);
-  const [memoriesSubView, setMemoriesSubView] = useState<
-    'memories' | 'notes' | 'music'
-  >(initialLink.memoriesSub);
+  const [memoriesSubView, setMemoriesSubView] = useState<MemoriesSubView>(
+    initialLink.memoriesSub,
+  );
   const [promptsInitialTab] = useState<'daily' | 'games'>(
     initialLink.promptsSub,
   );
-  const [datesInitialTab] = useState<'dates' | 'plans' | 'capsules'>(
+  const [datesInitialTab, setDatesInitialTab] = useState<DatesSectionTab>(
     initialLink.datesSub,
   );
   const [wrappedChapter, setWrappedChapter] = useState<number | null>(null);
@@ -108,8 +124,15 @@ export function CoupleWorkspaceShell({
   const [showAccountSheet, setShowAccountSheet] = useState(false);
   const [showInviteSheet, setShowInviteSheet] = useState(false);
   const [copiedQuickCode, setCopiedQuickCode] = useState(false);
+  const [previewNoteId, setPreviewNoteId] = useState<string | null>(null);
   const [isSendingPulse, setIsSendingPulse] = useState(false);
   const [pulseSent, setPulseSent] = useState(false);
+  const [showPulseNoteInput, setShowPulseNoteInput] = useState(false);
+  const [pulseNote, setPulseNote] = useState('');
+  const [showCustomMoodInput, setShowCustomMoodInput] = useState(false);
+  const [customMood, setCustomMood] = useState('');
+  const [throwbackOffset, setThrowbackOffset] = useState(0);
+  const [daySeed] = useState(() => Math.floor(Date.now() / 86_400_000));
 
   const handleSendPulse = async () => {
     if (isSendingPulse) {
@@ -117,12 +140,24 @@ export function CoupleWorkspaceShell({
     }
     setIsSendingPulse(true);
     try {
-      await actions.sendThinkingPulse();
+      await actions.sendThinkingPulse(pulseNote.trim() || undefined);
+      setPulseNote('');
+      setShowPulseNoteInput(false);
       setPulseSent(true);
       setTimeout(() => setPulseSent(false), 2600);
     } finally {
       setIsSendingPulse(false);
     }
+  };
+
+  const handleSaveCustomMood = async () => {
+    const trimmed = customMood.trim();
+    if (!trimmed) {
+      return;
+    }
+    await actions.updateMood(trimmed);
+    setCustomMood('');
+    setShowCustomMoodInput(false);
   };
 
   const handleCopyQuickCode = async () => {
@@ -228,9 +263,14 @@ export function CoupleWorkspaceShell({
     }
 
     if (latestTrack) {
+      const isMine =
+        latestTrack.dedicatedByName.trim().toLowerCase() ===
+        workspace.profile.displayName.trim().toLowerCase();
       slides.push({
         id: 'shared-track',
-        badge: `DEDICADA POR ${latestTrack.dedicatedByName.toUpperCase()}`,
+        badge: isMine
+          ? 'Dedicaste esta canción'
+          : `${latestTrack.dedicatedByName} te dedicó`,
         title: latestTrack.trackName,
         italicWord: latestTrack.artistName,
         subtitle: latestTrack.dedicationNote ?? 'Escucha 30s o abre en tu app',
@@ -244,14 +284,22 @@ export function CoupleWorkspaceShell({
     }
 
     return slides;
-  }, [daysTogether, latestTrack, pinnedNote, workspace.memories, workspace.notes.length, workspace.space.coverPhotoUrl]);
+  }, [
+    daysTogether,
+    latestTrack,
+    pinnedNote,
+    workspace.memories,
+    workspace.notes.length,
+    workspace.profile.displayName,
+    workspace.space.coverPhotoUrl,
+  ]);
 
-  return (
-    <main className="relative mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-[var(--bg-canvas)] pb-28">
-      <AuraMeshBackdrop variant="bottom" />
+return (
+  <main className="relative mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-[var(--bg-canvas)] pb-28">
+    <AuraMeshBackdrop variant="bottom" />
 
-      <PullToRefresh onRefresh={actions.refreshWorkspace}>
-        <div className="relative z-10 flex-1 space-y-6 px-5 pt-10">
+    <PullToRefresh onRefresh={actions.refreshWorkspace}>
+      <div className="relative z-10 flex-1 space-y-6 px-5 pt-10">
         {activeTab === 'home' && (
           <header className="space-y-4">
             <div className="flex items-center justify-between">
@@ -312,16 +360,15 @@ export function CoupleWorkspaceShell({
                         ? `Ver espacio con ${workspace.space.partnerName ?? 'tu pareja'}`
                         : 'Invitar a tu pareja al espacio'
                     }
-                    className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-[var(--bg-canvas)] text-xs font-semibold transition-transform active:scale-95 ${
-                      workspace.space.isPartnerConnected
-                        ? 'bg-[#F2A388] text-black'
-                        : 'border-dashed border-white/30 bg-[var(--bg-surface)] text-white/75'
-                    }`}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-[var(--bg-canvas)] text-xs font-semibold transition-transform active:scale-95 ${workspace.space.isPartnerConnected
+                      ? 'bg-[#F2A388] text-black'
+                      : 'border-dashed border-white/30 bg-[var(--bg-surface)] text-white/75'
+                      }`}
                   >
                     {workspace.space.isPartnerConnected
                       ? (workspace.space.partnerName ?? 'P')
-                          .slice(0, 1)
-                          .toUpperCase()
+                        .slice(0, 1)
+                        .toUpperCase()
                       : '+'}
                   </button>
                 </div>
@@ -364,103 +411,141 @@ export function CoupleWorkspaceShell({
               relationshipStatus={workspace.space.relationshipStatus}
             />
 
-            {/* 1-Tap Thinking of You Pulse */}
-            <GlassCard className="flex items-center justify-between gap-3 px-4 py-3.5">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">
-                  {workspace.space.lastPulseBy &&
-                  workspace.space.lastPulseBy !== workspace.profile.id
-                    ? `${workspace.space.partnerName ?? 'Tu pareja'} pensó en ti`
-                    : `Toque rápido para ${workspace.space.partnerName ?? 'tu pareja'}`}
-                </p>
-                <p className="truncate text-[11px] text-[var(--ink-secondary)]">
-                  {workspace.space.lastPulseAt
-                    ? `Último toque · ${new Intl.DateTimeFormat('es-MX', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }).format(new Date(workspace.space.lastPulseAt))}`
-                    : 'Envíale un aviso directo al instante'}
-                </p>
+            {/* 1-Tap Thinking of You Pulse (with optional text) */}
+            <GlassCard className="space-y-2.5 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">
+                    {workspace.space.lastPulseBy &&
+                      workspace.space.lastPulseBy !== workspace.profile.id
+                      ? `${workspace.space.partnerName ?? 'Tu pareja'} pensó en ti`
+                      : `Toque rápido para ${workspace.space.partnerName ?? 'tu pareja'}`}
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--ink-secondary)]">
+                    {workspace.space.lastPulseNote
+                      ? `"${workspace.space.lastPulseNote}"`
+                      : workspace.space.lastPulseAt
+                        ? `Último toque · ${new Intl.DateTimeFormat('es-MX', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }).format(new Date(workspace.space.lastPulseAt))}`
+                        : 'Envíale un aviso directo al instante'}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPulseNoteInput((prev) => !prev)}
+                    aria-label="Agregar mensaje al toque"
+                    className={`flex h-8 w-8 items-center justify-center rounded-full border text-xs transition-colors ${
+                      showPulseNoteInput
+                        ? 'border-[var(--aura-accent)]/60 bg-[var(--aura-accent)]/15 text-[var(--ink-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSendingPulse}
+                    onClick={() => void handleSendPulse()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--cta-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--cta-ink)] transition-transform active:scale-95 disabled:opacity-60"
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+                    </svg>
+                    <span>
+                      {isSendingPulse
+                        ? 'Enviando...'
+                        : pulseSent
+                          ? 'Enviado'
+                          : 'Pensando en ti'}
+                    </span>
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={isSendingPulse}
-                onClick={() => void handleSendPulse()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--cta-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--cta-ink)] transition-transform active:scale-95 disabled:opacity-60"
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
-                </svg>
-                <span>
-                  {isSendingPulse
-                    ? 'Enviando...'
-                    : pulseSent
-                      ? 'Enviado'
-                      : 'Pensando en ti'}
-                </span>
-              </button>
+
+              {showPulseNoteInput && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={pulseNote}
+                    onChange={(e) => setPulseNote(e.target.value)}
+                    placeholder="Mensaje corto opcional (ej. Te extraño)..."
+                    className="min-w-0 flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingPulse}
+                    onClick={() => void handleSendPulse()}
+                    className="shrink-0 rounded-full bg-[var(--cta-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cta-ink)]"
+                  >
+                    Enviar
+                  </button>
+                </div>
+              )}
             </GlassCard>
 
             {/* Guided Onboarding Checklist for new spaces */}
             {(!workspace.space.isPartnerConnected ||
               workspace.memories.length === 0) && (
-              <GlassCard className="animate-chapter-enter space-y-2.5 p-4">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--aura-accent)]">
-                  PRIMEROS PASOS EN SU ESPACIO
-                </p>
-                <div className="space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={
-                        workspace.space.isPartnerConnected
-                          ? 'text-[var(--ink-muted)] line-through'
-                          : 'text-[var(--ink-primary)]'
-                      }
-                    >
-                      1. Invita a tu pareja ({workspace.space.inviteCode})
-                    </span>
-                    {!workspace.space.isPartnerConnected && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('space')}
-                        className="font-semibold text-[var(--aura-accent)]"
+                <GlassCard className="animate-chapter-enter space-y-2.5 p-4">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--aura-accent)]">
+                    PRIMEROS PASOS EN SU ESPACIO
+                  </p>
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={
+                          workspace.space.isPartnerConnected
+                            ? 'text-[var(--ink-muted)] line-through'
+                            : 'text-[var(--ink-primary)]'
+                        }
                       >
-                        Compartir →
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={
-                        workspace.memories.length > 0
-                          ? 'text-[var(--ink-muted)] line-through'
-                          : 'text-[var(--ink-primary)]'
-                      }
-                    >
-                      2. Sube su primer recuerdo (1 foto)
-                    </span>
-                    {workspace.memories.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMemoriesSubView('memories');
-                          setActiveTab('memories');
-                        }}
-                        className="font-semibold text-[var(--aura-accent)]"
+                        1. Invita a tu pareja ({workspace.space.inviteCode})
+                      </span>
+                      {!workspace.space.isPartnerConnected && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('space')}
+                          className="font-semibold text-[var(--aura-accent)]"
+                        >
+                          Compartir →
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={
+                          workspace.memories.length > 0
+                            ? 'text-[var(--ink-muted)] line-through'
+                            : 'text-[var(--ink-primary)]'
+                        }
                       >
-                        Subir →
-                      </button>
-                    )}
+                        2. Sube su primer recuerdo (1 foto)
+                      </span>
+                      {workspace.memories.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMemoriesSubView('memories');
+                            setActiveTab('memories');
+                          }}
+                          className="font-semibold text-[var(--aura-accent)]"
+                        >
+                          Subir →
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </GlassCard>
-            )}
+                </GlassCard>
+              )}
 
             {/* Mood del Día directo sobre el lienzo (estilo Stitch) */}
             <div className="space-y-2.5">
@@ -476,18 +561,21 @@ export function CoupleWorkspaceShell({
                 )}
               </div>
               <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {MOOD_PRESETS.map((mood) => {
+                {(workspace.profile.currentMood &&
+                !MOOD_PRESETS.includes(workspace.profile.currentMood)
+                  ? [workspace.profile.currentMood, ...MOOD_PRESETS]
+                  : MOOD_PRESETS
+                ).map((mood) => {
                   const active = workspace.profile.currentMood === mood;
                   return (
                     <button
                       key={mood}
                       type="button"
                       onClick={() => void actions.updateMood(mood)}
-                      className={`relative shrink-0 rounded-full px-4 py-2 text-xs font-medium transition-colors active:scale-95 ${
-                        active
-                          ? 'font-semibold text-[var(--cta-ink)]'
-                          : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                      }`}
+                      className={`relative shrink-0 rounded-full px-4 py-2 text-xs font-medium transition-colors active:scale-95 ${active
+                        ? 'font-semibold text-[var(--cta-ink)]'
+                        : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                        }`}
                     >
                       {active && (
                         <motion.span
@@ -504,7 +592,33 @@ export function CoupleWorkspaceShell({
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => setShowCustomMoodInput((prev) => !prev)}
+                  className="shrink-0 rounded-full border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                >
+                  + Personalizar
+                </button>
               </div>
+              {showCustomMoodInput && (
+                <div className="flex gap-2 pt-0.5">
+                  <input
+                    type="text"
+                    value={customMood}
+                    onChange={(e) => setCustomMood(e.target.value)}
+                    placeholder="Ej. Con ganas de verte..."
+                    className="min-w-0 flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customMood.trim()}
+                    onClick={() => void handleSaveCustomMood()}
+                    className="shrink-0 rounded-full bg-[var(--cta-bg)] px-4 py-2 text-xs font-semibold text-[var(--cta-ink)] disabled:opacity-50"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Daily Prompt interactive card */}
@@ -563,24 +677,19 @@ export function CoupleWorkspaceShell({
                 </div>
 
                 <div
-                  className={`grid gap-2.5 ${
-                    pinnedNotes.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
-                  }`}
+                  className={`grid gap-2.5 ${pinnedNotes.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
                 >
                   {pinnedNotes.map((note) => (
                     <div
                       key={note.id}
                       role="button"
                       tabIndex={0}
-                      onClick={() => {
-                        setMemoriesSubView('notes');
-                        setActiveTab('memories');
-                      }}
+                      onClick={() => setPreviewNoteId(note.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setMemoriesSubView('notes');
-                          setActiveTab('memories');
+                          setPreviewNoteId(note.id);
                         }
                       }}
                       style={
@@ -601,6 +710,16 @@ export function CoupleWorkspaceShell({
                       <p className="line-clamp-3 text-xs leading-relaxed text-[var(--ink-primary)]/90">
                         {note.content}
                       </p>
+                      {note.doodleUrl && (
+                        <div className="overflow-hidden rounded-xl bg-black/45 p-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={note.doodleUrl}
+                            alt="Dibujo fijado"
+                            className="h-20 w-full object-contain"
+                          />
+                        </div>
+                      )}
                       {note.audioUrl && <VoiceNotePlayer src={note.audioUrl} />}
                     </div>
                   ))}
@@ -613,6 +732,7 @@ export function CoupleWorkspaceShell({
               <TrackPreviewPlayer
                 track={latestTrack}
                 preferredApp={workspace.profile.preferredMusicApp}
+                currentUserName={workspace.profile.displayName}
               />
             )}
 
@@ -685,6 +805,58 @@ export function CoupleWorkspaceShell({
               )}
             </div>
 
+            {/* "Hace tiempo..." Throwback Memory */}
+            {workspace.memories.length > 0 && (() => {
+              const idx =
+                (daySeed + throwbackOffset) % workspace.memories.length;
+              const throwback = workspace.memories[idx];
+              if (!throwback) {
+                return null;
+              }
+              return (
+                <GlassCard className="flex items-center justify-between gap-3 p-3.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemoriesSubView('memories');
+                      setActiveTab('memories');
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-white/10">
+                      <MediaImage
+                        src={throwback.photoUrl}
+                        alt={throwback.title}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--aura-accent)]">
+                        HACE TIEMPO...
+                      </p>
+                      <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
+                        {throwback.title}
+                      </p>
+                      <p className="truncate text-[11px] text-[var(--ink-secondary)]">
+                        {throwback.memoryDate}
+                        {throwback.location ? ` · ${throwback.location}` : ''}
+                      </p>
+                    </div>
+                  </button>
+                  {workspace.memories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setThrowbackOffset((prev) => prev + 1)
+                      }
+                      className="shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    >
+                      Otro
+                    </button>
+                  )}
+                </GlassCard>
+              );
+            })()}
+
             {/* Álbumes */}
             <div className="space-y-2.5">
               <p className="text-sm font-semibold text-[var(--ink-primary)]">
@@ -733,6 +905,10 @@ export function CoupleWorkspaceShell({
             initialTab={promptsInitialTab}
             onAnswerPrompt={actions.answerPrompt}
             onAnswerGame={actions.answerMiniGame}
+            onAddQuiz={actions.addQuizQuestion}
+            onAnswerQuiz={actions.answerQuizQuestion}
+            onDeleteQuiz={actions.deleteQuizQuestion}
+            onSaveDoodleNote={(input) => actions.addNote(input)}
             onDoneToHome={() => setActiveTab('home')}
           />
         )}
@@ -748,6 +924,7 @@ export function CoupleWorkspaceShell({
 
         {activeTab === 'dates' && (
           <DatesCapsuleModule
+            key={datesInitialTab}
             workspace={workspace}
             actions={actions}
             initialTab={datesInitialTab}
@@ -761,139 +938,154 @@ export function CoupleWorkspaceShell({
             onOpenAccountSheet={() => setShowAccountSheet(true)}
           />
         )}
-        </div>
-      </PullToRefresh>
+      </div>
+    </PullToRefresh>
 
-      {/* Glassmorphism Bottom Dock (estilo Stitch con iconos vectoriales) */}
-      <nav
-        aria-label="Navegación principal"
-        className="fixed inset-x-0 bottom-4 z-30 mx-auto w-[calc(100%-2rem)] max-w-[398px] rounded-[28px] border border-[var(--border-subtle)] bg-[var(--bg-glass)] px-2 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
-      >
-        <div className="grid grid-cols-5 gap-1 text-center text-[10px] font-medium">
-          {(
-            [
-              { id: 'home', label: 'Inicio' },
-              { id: 'prompts', label: 'Preguntas' },
-              { id: 'memories', label: 'Recuerdos' },
-              { id: 'dates', label: 'Fechas' },
-              { id: 'space', label: 'Espacio' },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition-colors ${
-                  active
-                    ? 'font-semibold text-[var(--ink-primary)]'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
-                }`}
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={active ? 2.1 : 1.75}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  {tab.id === 'home' && (
-                    <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
-                  )}
-                  {tab.id === 'prompts' && (
-                    <>
-                      <circle cx="12" cy="12" r="9" />
-                      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-                    </>
-                  )}
-                  {tab.id === 'memories' && (
-                    <>
-                      <rect x="3" y="4" width="18" height="16" rx="3" />
-                      <circle cx="8.5" cy="9.5" r="1.5" />
-                      <path d="M21 15l-4.5-4.5a2 2 0 0 0-2.8 0L6 18" />
-                    </>
-                  )}
-                  {tab.id === 'dates' && (
-                    <>
-                      <rect x="3" y="5" width="18" height="16" rx="3" />
-                      <path d="M16 3v4M8 3v4M3 10h18" />
-                    </>
-                  )}
-                  {tab.id === 'space' && (
-                    <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
-                  )}
-                </svg>
-                <span>{tab.label}</span>
-                {active && (
-                  <motion.span
-                    layoutId="dock-active-dot"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="h-1 w-1 rounded-full bg-[var(--ink-primary)]"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* Immersive Wrapped Stories Engine */}
-      {wrappedChapter !== null && (
-        <WrappedStoryEngine
-          workspace={workspace}
-          initialChapter={wrappedChapter}
-          initialScope={wrappedScope}
-          onClose={() => setWrappedChapter(null)}
-        />
-      )}
-
-      {/* Personal Account, Aura, Music App & Privacy Sheet */}
-      <AccountProfileSheet
-        isOpen={showAccountSheet}
-        workspace={workspace}
-        actions={actions}
-        onClose={() => setShowAccountSheet(false)}
-      />
-
-      {/* Quick Partner Invite Sheet */}
-      <BottomSheet
-        isOpen={showInviteSheet}
-        title={`Invitar a ${workspace.space.spaceName}`}
-        onClose={() => setShowInviteSheet(false)}
-      >
-        <div className="space-y-4">
-          <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-            Aún falta tu pareja por integrarse a este espacio. Comparte este código para que se una y active las notas duales y preguntas juntos.
-          </p>
-          <div className="flex items-center gap-2.5">
-            <div className="flex-1 rounded-full bg-[var(--bg-elevated)] px-4 py-2.5 text-center text-sm font-bold tracking-wider text-[var(--ink-primary)]">
-              {workspace.space.inviteCode}
-            </div>
+    {/* Glassmorphism Bottom Dock (estilo Stitch con iconos vectoriales) */}
+    <nav
+      aria-label="Navegación principal"
+      className="fixed inset-x-0 bottom-4 z-30 mx-auto w-[calc(100%-2rem)] max-w-[398px] rounded-[28px] border border-[var(--border-subtle)] bg-[var(--bg-glass)] px-2 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+    >
+      <div className="grid grid-cols-5 gap-1 text-center text-[10px] font-medium">
+        {(
+          [
+            { id: 'home', label: 'Inicio' },
+            { id: 'prompts', label: 'Explorar' },
+            { id: 'memories', label: 'Recuerdos' },
+            { id: 'dates', label: 'Fechas' },
+            { id: 'space', label: 'Espacio' },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => void handleCopyQuickCode()}
-              className="shrink-0 rounded-full bg-[var(--cta-bg)] px-5 py-2.5 text-xs font-semibold text-[var(--cta-ink)] transition-transform active:scale-95"
+              onClick={() => {
+                if (tab.id === 'memories') {
+                  setMemoriesSubView('hub');
+                }
+                if (tab.id === 'dates') {
+                  setDatesInitialTab('hub');
+                }
+                setActiveTab(tab.id);
+              }}
+              className={`relative flex flex-col items-center gap-1 rounded-2xl py-1.5 transition-colors ${active
+                ? 'font-semibold text-[var(--ink-primary)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
+                }`}
             >
-              {copiedQuickCode ? 'Copiado' : 'Copiar'}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={active ? 2.1 : 1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {tab.id === 'home' && (
+                  <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
+                )}
+                {tab.id === 'prompts' && (
+                  <>
+                    <circle cx="12" cy="12" r="9" />
+                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+                  </>
+                )}
+                {tab.id === 'memories' && (
+                  <>
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <circle cx="8.5" cy="9.5" r="1.5" />
+                    <path d="M21 15l-4.5-4.5a2 2 0 0 0-2.8 0L6 18" />
+                  </>
+                )}
+                {tab.id === 'dates' && (
+                  <>
+                    <rect x="3" y="5" width="18" height="16" rx="3" />
+                    <path d="M16 3v4M8 3v4M3 10h18" />
+                  </>
+                )}
+                {tab.id === 'space' && (
+                  <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+                )}
+              </svg>
+              <span>{tab.label}</span>
+              {active && (
+                <motion.span
+                  layoutId="dock-active-dot"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="h-1 w-1 rounded-full bg-[var(--ink-primary)]"
+                />
+              )}
             </button>
-          </div>
-          <a
-            href={whatsappInviteUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex w-full items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-3 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:border-white/25"
-          >
-            Enviar invitación por WhatsApp ↗
-          </a>
-        </div>
-      </BottomSheet>
+          );
+        })}
+      </div>
+    </nav>
 
-      {isPinLocked && <AppPinLock onUnlocked={() => setIsPinLocked(false)} />}
-    </main>
-  );
+    {/* Immersive Wrapped Stories Engine */}
+    {wrappedChapter !== null && (
+      <WrappedStoryEngine
+        workspace={workspace}
+        initialChapter={wrappedChapter}
+        initialScope={wrappedScope}
+        onClose={() => setWrappedChapter(null)}
+      />
+    )}
+
+    <NotePreviewModal
+      note={workspace.notes.find((n) => n.id === previewNoteId) ?? null}
+      onClose={() => setPreviewNoteId(null)}
+      onReact={(id, next) => actions.reactToNote(id, next)}
+      onTogglePin={(id) => actions.togglePinNote(id)}
+      onDelete={(id) => actions.deleteNote(id)}
+    />
+
+    {/* Personal Account, Aura, Music App & Privacy Sheet */}
+    <AccountProfileSheet
+      isOpen={showAccountSheet}
+      workspace={workspace}
+      actions={actions}
+      onClose={() => setShowAccountSheet(false)}
+    />
+
+    {/* Quick Partner Invite Sheet */}
+    <BottomSheet
+      isOpen={showInviteSheet}
+      title={`Invitar a ${workspace.space.spaceName}`}
+      onClose={() => setShowInviteSheet(false)}
+    >
+      <div className="space-y-4">
+        <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+          Aún falta tu pareja por integrarse a este espacio. Comparte este código para que se una y active las notas duales y preguntas juntos.
+        </p>
+        <div className="flex items-center gap-2.5">
+          <div className="flex-1 rounded-full bg-[var(--bg-elevated)] px-4 py-2.5 text-center text-sm font-bold tracking-wider text-[var(--ink-primary)]">
+            {workspace.space.inviteCode}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCopyQuickCode()}
+            className="shrink-0 rounded-full bg-[var(--cta-bg)] px-5 py-2.5 text-xs font-semibold text-[var(--cta-ink)] transition-transform active:scale-95"
+          >
+            {copiedQuickCode ? 'Copiado' : 'Copiar'}
+          </button>
+        </div>
+        <a
+          href={whatsappInviteUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex w-full items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-3 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:border-white/25"
+        >
+          Enviar invitación por WhatsApp ↗
+        </a>
+      </div>
+    </BottomSheet>
+
+    {isPinLocked && <AppPinLock onUnlocked={() => setIsPinLocked(false)} />}
+  </main>
+);
 }

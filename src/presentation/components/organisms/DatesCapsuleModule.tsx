@@ -17,7 +17,10 @@ import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
 import { Spinner } from '@/presentation/components/atoms/Spinner';
+import { CoupleCouponsSection } from '@/presentation/components/molecules/CoupleCouponsSection';
 import { CouplePlansSection } from '@/presentation/components/molecules/CouplePlansSection';
+import { LastTimeTrackersSection } from '@/presentation/components/molecules/LastTimeTrackersSection';
+import { MonthCalendarCard } from '@/presentation/components/molecules/MonthCalendarCard';
 import { WishCapsulesSection } from '@/presentation/components/molecules/WishCapsulesSection';
 
 const DATE_CATEGORY_OPTIONS: readonly CustomSelectOption[] = [
@@ -28,23 +31,30 @@ const DATE_CATEGORY_OPTIONS: readonly CustomSelectOption[] = [
   { value: 'special', label: 'Otro hito' },
 ];
 
+export type DatesSectionTab =
+  | 'hub'
+  | 'dates'
+  | 'calendar'
+  | 'plans'
+  | 'capsules'
+  | 'trackers'
+  | 'coupons';
+
 interface DatesCapsuleModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
   readonly actions: CoupleWorkspaceActions;
-  readonly initialTab?: 'dates' | 'plans' | 'capsules';
+  readonly initialTab?: DatesSectionTab;
 }
 
 /**
- * Dates & Surprise Gifts Module (Countdown D-X + Secret Gift Ideas).
+ * Dates, Calendar, Plans, Capsules & Trackers Hub + focused submodules.
  */
 export function DatesCapsuleModule({
   workspace,
   actions,
-  initialTab = 'dates',
+  initialTab = 'hub',
 }: DatesCapsuleModuleProps) {
-  const [sectionTab, setSectionTab] = useState<'dates' | 'plans' | 'capsules'>(
-    initialTab,
-  );
+  const [sectionTab, setSectionTab] = useState<DatesSectionTab>(initialTab);
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [showGiftSheet, setShowGiftSheet] = useState(false);
@@ -124,65 +134,289 @@ export function DatesCapsuleModule({
     }
   };
 
+  const pendingPlansCount = (workspace.plans ?? []).filter(
+    (p) => !p.isCompleted,
+  ).length;
+  const trackersCount = (workspace.trackers ?? []).length;
+  const availableCouponsCount = (workspace.coupons ?? []).filter(
+    (c) => !c.redeemedAt,
+  ).length;
+
   return (
     <section className="animate-chapter-enter space-y-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold tracking-tight">
-          {sectionTab === 'dates'
-            ? 'Fechas y Regalos'
-            : sectionTab === 'plans'
-              ? 'Planes y Ruleta'
-              : 'Cápsulas del Tiempo'}
-        </h2>
-
-        {sectionTab === 'dates' && (
+      {sectionTab === 'hub' ? (
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Fechas</h2>
+            <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+              Su agenda compartida, planes y cápsulas
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => setShowActionSheet(true)}
             aria-label="Agregar fecha o regalo"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
           >
             +
           </button>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSectionTab('hub')}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-sm text-[var(--ink-primary)]"
+              aria-label="Volver a Fechas"
+            >
+              ‹
+            </button>
+            <h2 className="truncate text-2xl font-bold tracking-tight">
+              {sectionTab === 'dates'
+                ? 'Fechas y Regalos'
+                : sectionTab === 'calendar'
+                  ? 'Calendario'
+                  : sectionTab === 'plans'
+                    ? 'Planes y Ruleta'
+                    : sectionTab === 'capsules'
+                      ? 'Cápsulas del Tiempo'
+                      : sectionTab === 'coupons'
+                        ? 'Cuponera'
+                        : 'Última vez que...'}
+            </h2>
+          </div>
 
-      {/* Segmented Switch: Fechas | Planes | Cápsulas */}
-      <div className="grid grid-cols-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
-        <button
-          type="button"
-          onClick={() => setSectionTab('dates')}
-          className={`rounded-full py-2 font-medium transition-colors ${
-            sectionTab === 'dates'
-              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
-              : 'text-[var(--ink-secondary)]'
-          }`}
-        >
-          Fechas
-        </button>
-        <button
-          type="button"
-          onClick={() => setSectionTab('plans')}
-          className={`rounded-full py-2 font-medium transition-colors ${
-            sectionTab === 'plans'
-              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
-              : 'text-[var(--ink-secondary)]'
-          }`}
-        >
-          Planes
-        </button>
-        <button
-          type="button"
-          onClick={() => setSectionTab('capsules')}
-          className={`rounded-full py-2 font-medium transition-colors ${
-            sectionTab === 'capsules'
-              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
-              : 'text-[var(--ink-secondary)]'
-          }`}
-        >
-          Cápsulas
-        </button>
-      </div>
+          {sectionTab === 'dates' && (
+            <button
+              type="button"
+              onClick={() => setShowActionSheet(true)}
+              aria-label="Agregar fecha o regalo"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+            >
+              +
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* HUB VIEW */}
+      {sectionTab === 'hub' && (
+        <div className="space-y-3">
+          {/* Featured Card: Fechas y Regalos */}
+          <button
+            type="button"
+            onClick={() => setSectionTab('dates')}
+            className="flex w-full items-center justify-between gap-4 rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.99]"
+          >
+            <div className="min-w-0 space-y-2">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F2A388]/15 text-[#F2A388]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20 12v10H4V12" />
+                  <path d="M2 7h20v5H2z" />
+                  <path d="M12 22V7" />
+                  <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+                  <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-base font-semibold text-[var(--ink-primary)]">
+                  Fechas y Regalos
+                </p>
+                <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                  {heroDate
+                    ? `${heroDate.title} · D-${calculateCountdownDays(heroDate.targetDate)}`
+                    : `${workspace.importantDates.length} fechas · ${workspace.giftIdeas.length} regalos`}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1 text-[11px] font-medium text-[var(--ink-secondary)]">
+              {workspace.importantDates.length}
+            </span>
+          </button>
+
+          {/* 2x2 Grid of Submodules */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setSectionTab('calendar')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#93C5FD]/15 text-[#93C5FD]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="5" width="18" height="16" rx="3" />
+                  <path d="M16 3v4M8 3v4M3 10h18" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Calendario
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  Vista del mes juntos
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('plans')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C4B5FD]/15 text-[#C4B5FD]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 3" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Planes y Ruleta
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {pendingPlansCount} por cumplir
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('capsules')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FDE68A]/15 text-[#FDE68A]">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Cápsulas
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {workspace.wishCapsules.length} deseos sellados
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('trackers')}
+              className="flex flex-col justify-between rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+              </span>
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Última vez que...
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  {trackersCount} contadores
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSectionTab('coupons')}
+              className="col-span-2 flex items-center justify-between gap-3 rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+            >
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-400/15 text-rose-300">
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+                    <path d="M13 5v2M13 17v2M13 11v2" />
+                  </svg>
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Cuponera en pareja
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                    {availableCouponsCount === 0
+                      ? 'Crea vales canjeables'
+                      : `${availableCouponsCount} ${availableCouponsCount === 1 ? 'vale disponible' : 'vales disponibles'}`}
+                  </p>
+                </div>
+              </div>
+              <span className="text-sm text-[var(--ink-muted)]">›</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {sectionTab === 'calendar' && (
+        <MonthCalendarCard
+          memories={workspace.memories}
+          importantDates={workspace.importantDates}
+          wishCapsules={workspace.wishCapsules}
+        />
+      )}
 
       {sectionTab === 'capsules' && (
         <WishCapsulesSection
@@ -195,6 +429,21 @@ export function DatesCapsuleModule({
         <CouplePlansSection
           coupleSpaceId={workspace.space.id}
           plans={workspace.plans ?? []}
+          actions={actions}
+        />
+      )}
+
+      {sectionTab === 'trackers' && (
+        <LastTimeTrackersSection
+          trackers={workspace.trackers ?? []}
+          actions={actions}
+        />
+      )}
+
+      {sectionTab === 'coupons' && (
+        <CoupleCouponsSection
+          coupons={workspace.coupons ?? []}
+          currentUserId={workspace.profile.id}
           actions={actions}
         />
       )}

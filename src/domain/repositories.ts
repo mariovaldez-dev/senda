@@ -1,9 +1,12 @@
 import type {
   Album3D,
   AuraId,
+  CoupleCoupon,
   CouplePlan,
+  CoupleQuizQuestion,
   CoupleSpace,
   CoupleSpacePreview,
+  CoupleTracker,
   CoupleWorkspaceSnapshot,
   DailyPrompt,
   GiftIdea,
@@ -66,8 +69,9 @@ export interface ICoupleWorkspaceRepository {
     readonly isPinned: boolean;
     readonly unlockAt?: string;
     readonly audioUrl?: string;
+    readonly doodleUrl?: string;
   }): Promise<Note>;
-  sendThinkingPulse(): Promise<void>;
+  sendThinkingPulse(note?: string): Promise<void>;
   togglePinNote(noteId: string): Promise<void>;
   answerPrompt(promptId: string, answer: string): Promise<DailyPrompt>;
   addMemory(
@@ -102,6 +106,8 @@ export interface ICoupleWorkspaceRepository {
       readonly title: string;
       readonly story: string;
       readonly location?: string;
+      readonly latitude?: number | null;
+      readonly longitude?: number | null;
       readonly memoryDate: string;
       readonly albumId?: string | null;
     },
@@ -119,6 +125,22 @@ export interface ICoupleWorkspaceRepository {
   ): Promise<void>;
   deleteAlbum(albumId: string): Promise<void>;
   answerMiniGame(gameId: string, selectedOption: string): Promise<void>;
+  addQuizQuestion(input: {
+    readonly question: string;
+    readonly options: readonly string[];
+    readonly correctIndex: number;
+  }): Promise<CoupleQuizQuestion>;
+  answerQuizQuestion(quizId: string, guessIndex: number): Promise<void>;
+  deleteQuizQuestion(quizId: string): Promise<void>;
+  addTracker(title: string, lastEventAt?: string): Promise<CoupleTracker>;
+  resetTracker(trackerId: string): Promise<void>;
+  deleteTracker(trackerId: string): Promise<void>;
+  addCoupon(input: {
+    readonly title: string;
+    readonly description?: string;
+  }): Promise<CoupleCoupon>;
+  redeemCoupon(couponId: string): Promise<void>;
+  deleteCoupon(couponId: string): Promise<void>;
 }
 
 export interface IMusicGateway {

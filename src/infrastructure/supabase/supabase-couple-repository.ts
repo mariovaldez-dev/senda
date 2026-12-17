@@ -2,10 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Album3D,
   AuraId,
+  CoupleCoupon,
   CoupleGameAnswer,
   CouplePlan,
+  CoupleQuizQuestion,
   CoupleSpace,
   CoupleSpacePreview,
+  CoupleTracker,
   CoupleWorkspaceSnapshot,
   DailyPrompt,
   GiftIdea,
@@ -13,6 +16,7 @@ import type {
   Memory,
   MusicAppId,
   Note,
+  PastPromptEntry,
   PlanCategory,
   SharedTrack,
   UserProfile,
@@ -37,6 +41,7 @@ interface SpaceRow {
   readonly streak_days: number;
   readonly last_pulse_by: string | null;
   readonly last_pulse_at: string | null;
+  readonly last_pulse_note: string | null;
 }
 
 interface ProfileRow {
@@ -110,6 +115,10 @@ export class SupabaseCoupleWorkspaceRepository
       wishesRes,
       plansRes,
       gameAnswersRes,
+      quizzesRes,
+      trackersRes,
+      couponsRes,
+      allPromptsRes,
     ] = await Promise.all([
       this.client.from('profiles').select('*').eq('id', user.id).single(),
       this.client.from('couple_spaces').select('*').eq('id', spaceId).single(),
@@ -166,6 +175,26 @@ export class SupabaseCoupleWorkspaceRepository
         .from('couple_game_answers')
         .select('*')
         .eq('couple_space_id', spaceId),
+      this.client
+        .from('couple_quizzes')
+        .select('*, profiles:author_id(display_name)')
+        .eq('couple_space_id', spaceId)
+        .order('created_at', { ascending: false }),
+      this.client
+        .from('couple_trackers')
+        .select('*')
+        .eq('couple_space_id', spaceId)
+        .order('last_event_at', { ascending: true }),
+      this.client
+        .from('couple_coupons')
+        .select('*')
+        .eq('couple_space_id', spaceId)
+        .order('created_at', { ascending: false }),
+      this.client
+        .from('daily_prompts')
+        .select('id, question, category')
+        .order('created_at', { ascending: false })
+        .limit(60),
     ]);
 
     if (profileRes.error || spaceRes.error || !profileRes.data || !spaceRes.data) {
@@ -212,6 +241,7 @@ export class SupabaseCoupleWorkspaceRepository
       isPartnerConnected: memberRows.length >= 2,
       lastPulseBy: s.last_pulse_by ?? undefined,
       lastPulseAt: s.last_pulse_at ?? undefined,
+      lastPulseNote: s.last_pulse_note ?? undefined,
     };
 
     const memories: Memory[] = (memoriesRes.data ?? []).map((row) => ({
@@ -225,6 +255,10 @@ export class SupabaseCoupleWorkspaceRepository
       tag: row.tag as Memory['tag'],
       moodColor: (row.mood_color as string) ?? '#F2A388',
       location: (row.location as string | null) ?? undefined,
+      latitude:
+        typeof row.latitude === 'number' ? row.latitude : undefined,
+      longitude:
+        typeof row.longitude === 'number' ? row.longitude : undefined,
       memoryDate: row.memory_date as string,
       isFavorite: Boolean(row.is_favorite),
     }));
@@ -251,6 +285,7 @@ export class SupabaseCoupleWorkspaceRepository
       isPinned: Boolean(row.is_pinned),
       unlockAt: (row.unlock_at as string | null) ?? undefined,
       audioUrl: (row.audio_url as string | null) ?? undefined,
+      doodleUrl: (row.doodle_url as string | null) ?? undefined,
       reaction: (row.reaction as string | null) ?? undefined,
       createdAt: row.created_at as string,
     }));
@@ -259,6 +294,7 @@ export class SupabaseCoupleWorkspaceRepository
       readonly prompt_id: string;
       readonly user_id: string;
       readonly answer: string;
+      readonly prompt_date: string;
     }>;
 
     const prompts: DailyPrompt[] = (promptsRes.data ?? []).map((row) => {
@@ -365,6 +401,83 @@ export class SupabaseCoupleWorkspaceRepository
       };
     });
 
+    const quizzes: CoupleQuizQuestion[] = (quizzesRes.data ?? []).map((row) => {
+      const correctIdx = row.correct_index as number;
+      const guessIdx =
+        (row.partner_guess_index as number | null) ?? undefined;
+      return {
+        id: row.id as string,
+        coupleSpaceId: row.couple_space_id as string,
+        authorId: row.author_id as string,
+        authorName:
+          (row.profiles as { readonly display_name?: string } | null)
+            ?.display_name ?? 'Pareja',
+        isMine: row.author_id === user.id,
+        question: row.question as string,
+        options: (row.options as string[]) ?? [],
+        correctIndex: correctIdx,
+        partnerGuessIndex: guessIdx,
+        isCorrect:
+          guessIdx !== undefined ? guessIdx === correctIdx : undefined,
+      };
+    });
+
+    const trackers: CoupleTracker[] = (trackersRes.data ?? []).map((row) => ({
+      id: row.id as string,
+      coupleSpaceId: row.couple_space_id as string,
+      title: row.title as string,
+      lastEventAt: row.last_event_at as string,
+    }));
+
+    const promptMap = new Map<
+      string,
+      { readonly question: string; readonly category: string }
+    >();
+    for (const p of allPromptsRes.data ?? []) {
+      promptMap.set(p.id as string, {
+        question: p.question as string,
+        category: (p.category as string) ?? 'Conexión',
+      });
+    }
+    const answeredPromptIds = Array.from(
+      new Set(answers.map((a) => a.prompt_id)),
+    );
+    const pastPrompts: PastPromptEntry[] = [];
+    for (const pid of answeredPromptIds) {
+      const meta = promptMap.get(pid);
+      if (!meta) {
+        continue;
+      }
+      const mine = answers.find(
+        (a) => a.prompt_id === pid && a.user_id === user.id,
+      );
+      const partner = answers.find(
+        (a) => a.prompt_id === pid && a.user_id !== user.id,
+      );
+      pastPrompts.push({
+        id: pid,
+        question: meta.question,
+        category: meta.category,
+        promptDate: mine?.prompt_date ?? partner?.prompt_date ?? '',
+        myAnswer: mine?.answer,
+        partnerAnswer: mine ? partner?.answer : undefined,
+        partnerName: partnerName ?? 'Tu pareja',
+      });
+    }
+
+    const coupons: CoupleCoupon[] = (couponsRes.data ?? []).map((row) => ({
+      id: row.id as string,
+      coupleSpaceId: row.couple_space_id as string,
+      title: row.title as string,
+      description: (row.description as string | null) ?? undefined,
+      createdBy: row.created_by as string,
+      createdByName: row.created_by_name as string,
+      redeemedBy: (row.redeemed_by as string | null) ?? undefined,
+      redeemedByName: (row.redeemed_by_name as string | null) ?? undefined,
+      redeemedAt: (row.redeemed_at as string | null) ?? undefined,
+      createdAt: row.created_at as string,
+    }));
+
     return {
       profile,
       space,
@@ -378,6 +491,10 @@ export class SupabaseCoupleWorkspaceRepository
       wishCapsules,
       plans,
       gameAnswers,
+      quizzes,
+      trackers,
+      pastPrompts,
+      coupons,
     };
   }
 
@@ -510,17 +627,19 @@ export class SupabaseCoupleWorkspaceRepository
     return data as string;
   }
 
-  async sendThinkingPulse(): Promise<void> {
+  async sendThinkingPulse(note?: string): Promise<void> {
     const userId = await this.getAuthenticatedUserId();
     const spaceId = await this.getActiveSpaceId(userId);
     if (!spaceId) {
       throw new Error('Espacio de pareja no encontrado.');
     }
+    const trimmed = note?.trim();
     const { error } = await this.client
       .from('couple_spaces')
       .update({
         last_pulse_by: userId,
         last_pulse_at: new Date().toISOString(),
+        last_pulse_note: trimmed || null,
       })
       .eq('id', spaceId);
     if (error) {
@@ -535,6 +654,7 @@ export class SupabaseCoupleWorkspaceRepository
     readonly isPinned: boolean;
     readonly unlockAt?: string;
     readonly audioUrl?: string;
+    readonly doodleUrl?: string;
   }): Promise<Note> {
     const userId = await this.getAuthenticatedUserId();
     const spaceId = await this.getActiveSpaceId(userId);
@@ -559,6 +679,7 @@ export class SupabaseCoupleWorkspaceRepository
         is_pinned: input.isPinned,
         unlock_at: input.unlockAt ?? null,
         audio_url: input.audioUrl ?? null,
+        doodle_url: input.doodleUrl ?? null,
       })
       .select('*, profiles(display_name)')
       .single();
@@ -580,6 +701,7 @@ export class SupabaseCoupleWorkspaceRepository
       isPinned: Boolean(data.is_pinned),
       unlockAt: (data.unlock_at as string | null) ?? undefined,
       audioUrl: (data.audio_url as string | null) ?? undefined,
+      doodleUrl: (data.doodle_url as string | null) ?? undefined,
       createdAt: data.created_at as string,
     };
   }
@@ -662,6 +784,8 @@ export class SupabaseCoupleWorkspaceRepository
         tag: input.tag,
         mood_color: input.moodColor,
         location: input.location ?? null,
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
         memory_date: input.memoryDate,
         is_favorite: input.isFavorite,
         created_by: userId,
@@ -942,6 +1066,8 @@ export class SupabaseCoupleWorkspaceRepository
       readonly title: string;
       readonly story: string;
       readonly location?: string;
+      readonly latitude?: number | null;
+      readonly longitude?: number | null;
       readonly memoryDate: string;
       readonly albumId?: string | null;
     },
@@ -951,12 +1077,18 @@ export class SupabaseCoupleWorkspaceRepository
     if (!spaceId) {
       return;
     }
-    const updatePayload: Record<string, string | null> = {
+    const updatePayload: Record<string, string | number | null> = {
       title: patch.title.trim(),
       story: patch.story.trim(),
       location: patch.location?.trim() || null,
       memory_date: patch.memoryDate,
     };
+    if (patch.latitude !== undefined) {
+      updatePayload.latitude = patch.latitude;
+    }
+    if (patch.longitude !== undefined) {
+      updatePayload.longitude = patch.longitude;
+    }
     if (patch.albumId !== undefined) {
       updatePayload.album_id = patch.albumId || null;
     }
@@ -1126,5 +1258,217 @@ export class SupabaseCoupleWorkspaceRepository
     if (error) {
       throw new Error(error.message);
     }
+  }
+
+  async addQuizQuestion(input: {
+    readonly question: string;
+    readonly options: readonly string[];
+    readonly correctIndex: number;
+  }): Promise<CoupleQuizQuestion> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      throw new Error('Espacio de pareja no encontrado.');
+    }
+    const { data, error } = await this.client
+      .from('couple_quizzes')
+      .insert({
+        couple_space_id: spaceId,
+        author_id: userId,
+        question: input.question.trim(),
+        options: input.options,
+        correct_index: input.correctIndex,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message ?? 'No se pudo crear la pregunta.');
+    }
+
+    return {
+      id: data.id as string,
+      coupleSpaceId: spaceId,
+      authorId: userId,
+      authorName: 'Tú',
+      isMine: true,
+      question: data.question as string,
+      options: (data.options as string[]) ?? [],
+      correctIndex: data.correct_index as number,
+    };
+  }
+
+  async answerQuizQuestion(quizId: string, guessIndex: number): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    const { error } = await this.client
+      .from('couple_quizzes')
+      .update({
+        partner_guess_index: guessIndex,
+        guessed_by: userId,
+      })
+      .eq('id', quizId)
+      .eq('couple_space_id', spaceId);
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  async deleteQuizQuestion(quizId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('couple_quizzes')
+      .delete()
+      .eq('id', quizId)
+      .eq('couple_space_id', spaceId);
+  }
+
+  async addTracker(
+    title: string,
+    lastEventAt?: string,
+  ): Promise<CoupleTracker> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      throw new Error('Espacio de pareja no encontrado.');
+    }
+    const { data, error } = await this.client
+      .from('couple_trackers')
+      .insert({
+        couple_space_id: spaceId,
+        title: title.trim(),
+        last_event_at: lastEventAt ?? new Date().toISOString().slice(0, 10),
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message ?? 'No se pudo crear el contador.');
+    }
+
+    return {
+      id: data.id as string,
+      coupleSpaceId: spaceId,
+      title: data.title as string,
+      lastEventAt: data.last_event_at as string,
+    };
+  }
+
+  async resetTracker(trackerId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('couple_trackers')
+      .update({ last_event_at: new Date().toISOString().slice(0, 10) })
+      .eq('id', trackerId)
+      .eq('couple_space_id', spaceId);
+  }
+
+  async deleteTracker(trackerId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('couple_trackers')
+      .delete()
+      .eq('id', trackerId)
+      .eq('couple_space_id', spaceId);
+  }
+
+  async addCoupon(input: {
+    readonly title: string;
+    readonly description?: string;
+  }): Promise<CoupleCoupon> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      throw new Error('Espacio de pareja no encontrado.');
+    }
+    const { data: profileData } = await this.client
+      .from('profiles')
+      .select('display_name')
+      .eq('id', userId)
+      .single();
+    const createdByName =
+      (profileData?.display_name as string | undefined) ?? 'Tu pareja';
+
+    const { data, error } = await this.client
+      .from('couple_coupons')
+      .insert({
+        couple_space_id: spaceId,
+        title: input.title.trim(),
+        description: input.description?.trim() || null,
+        created_by: userId,
+        created_by_name: createdByName,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message ?? 'No se pudo crear el vale.');
+    }
+
+    return {
+      id: data.id as string,
+      coupleSpaceId: spaceId,
+      title: data.title as string,
+      description: (data.description as string | null) ?? undefined,
+      createdBy: userId,
+      createdByName,
+      createdAt: data.created_at as string,
+    };
+  }
+
+  async redeemCoupon(couponId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    const { data: profileData } = await this.client
+      .from('profiles')
+      .select('display_name')
+      .eq('id', userId)
+      .single();
+    const redeemedByName =
+      (profileData?.display_name as string | undefined) ?? 'Tu pareja';
+
+    const { error } = await this.client
+      .from('couple_coupons')
+      .update({
+        redeemed_by: userId,
+        redeemed_by_name: redeemedByName,
+        redeemed_at: new Date().toISOString(),
+      })
+      .eq('id', couponId)
+      .eq('couple_space_id', spaceId);
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
+
+  async deleteCoupon(couponId: string): Promise<void> {
+    const userId = await this.getAuthenticatedUserId();
+    const spaceId = await this.getActiveSpaceId(userId);
+    if (!spaceId) {
+      return;
+    }
+    await this.client
+      .from('couple_coupons')
+      .delete()
+      .eq('id', couponId)
+      .eq('couple_space_id', spaceId);
   }
 }

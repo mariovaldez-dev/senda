@@ -22,6 +22,13 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
   const isPullingRef = useRef(false);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (
+      e.target instanceof Element &&
+      e.target.closest('canvas, [data-no-pull-refresh="true"]')
+    ) {
+      startYRef.current = null;
+      return;
+    }
     if (isRefreshing || window.scrollY > 2) {
       startYRef.current = null;
       return;
