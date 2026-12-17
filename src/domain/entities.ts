@@ -56,6 +56,8 @@ export interface CoupleSpace {
   readonly partnerName?: string;
   readonly partnerMood?: string;
   readonly isPartnerConnected: boolean;
+  readonly lastPulseBy?: string;
+  readonly lastPulseAt?: string;
 }
 
 export interface CoupleSpacePreview {
@@ -100,6 +102,7 @@ export interface Note {
   readonly content: string;
   readonly isPinned: boolean;
   readonly unlockAt?: string;
+  readonly audioUrl?: string;
   readonly reaction?: string;
   readonly createdAt: string;
 }
@@ -168,6 +171,18 @@ export interface MonthColorSummary {
   readonly highlight: string;
 }
 
+export type PlanCategory = 'date' | 'trip' | 'food' | 'home' | 'adventure';
+
+export interface CouplePlan {
+  readonly id: string;
+  readonly coupleSpaceId: string;
+  readonly title: string;
+  readonly category: PlanCategory;
+  readonly isCompleted: boolean;
+  readonly completedAt?: string;
+  readonly createdAt: string;
+}
+
 export interface WrappedRecapData {
   readonly daysTogether: number;
   readonly totalMemories: number;
@@ -192,6 +207,7 @@ export interface CoupleWorkspaceSnapshot {
   readonly prompts: readonly DailyPrompt[];
   readonly importantDates: readonly ImportantDate[];
   readonly giftIdeas: readonly GiftIdea[];
+  readonly plans?: readonly CouplePlan[];
   readonly sharedTracks: readonly SharedTrack[];
   readonly wishCapsules: readonly WishCapsule[];
 }

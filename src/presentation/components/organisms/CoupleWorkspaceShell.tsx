@@ -22,6 +22,7 @@ import {
   type HeroSlide,
 } from '@/presentation/components/molecules/HeroCarousel';
 import { TrackPreviewPlayer } from '@/presentation/components/molecules/TrackPreviewPlayer';
+import { VoiceNotePlayer } from '@/presentation/components/molecules/VoiceNoteRecorder';
 import { AccountProfileSheet } from '@/presentation/components/organisms/AccountProfileSheet';
 import { DatesCapsuleModule } from '@/presentation/components/organisms/DatesCapsuleModule';
 import { MemoriesModule } from '@/presentation/components/organisms/MemoriesModule';
@@ -62,6 +63,22 @@ export function CoupleWorkspaceShell({
   const [showAccountSheet, setShowAccountSheet] = useState(false);
   const [showInviteSheet, setShowInviteSheet] = useState(false);
   const [copiedQuickCode, setCopiedQuickCode] = useState(false);
+  const [isSendingPulse, setIsSendingPulse] = useState(false);
+  const [pulseSent, setPulseSent] = useState(false);
+
+  const handleSendPulse = async () => {
+    if (isSendingPulse) {
+      return;
+    }
+    setIsSendingPulse(true);
+    try {
+      await actions.sendThinkingPulse();
+      setPulseSent(true);
+      setTimeout(() => setPulseSent(false), 2600);
+    } finally {
+      setIsSendingPulse(false);
+    }
+  };
 
   const handleCopyQuickCode = async () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -302,6 +319,49 @@ export function CoupleWorkspaceShell({
               relationshipStatus={workspace.space.relationshipStatus}
             />
 
+            {/* 1-Tap Thinking of You Pulse */}
+            <GlassCard className="flex items-center justify-between gap-3 px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">
+                  {workspace.space.lastPulseBy &&
+                  workspace.space.lastPulseBy !== workspace.profile.id
+                    ? `${workspace.space.partnerName ?? 'Tu pareja'} pensó en ti`
+                    : `Toque rápido para ${workspace.space.partnerName ?? 'tu pareja'}`}
+                </p>
+                <p className="truncate text-[11px] text-[var(--ink-secondary)]">
+                  {workspace.space.lastPulseAt
+                    ? `Último toque · ${new Intl.DateTimeFormat('es-MX', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }).format(new Date(workspace.space.lastPulseAt))}`
+                    : 'Envíale un aviso directo al instante'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSendingPulse}
+                onClick={() => void handleSendPulse()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--cta-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--cta-ink)] transition-transform active:scale-95 disabled:opacity-60"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+                </svg>
+                <span>
+                  {isSendingPulse
+                    ? 'Enviando...'
+                    : pulseSent
+                      ? 'Enviado'
+                      : 'Pensando en ti'}
+                </span>
+              </button>
+            </GlassCard>
+
             {/* Guided Onboarding Checklist for new spaces */}
             {(!workspace.space.isPartnerConnected ||
               workspace.memories.length === 0) && (
@@ -463,19 +523,27 @@ export function CoupleWorkspaceShell({
                   }`}
                 >
                   {pinnedNotes.map((note) => (
-                    <button
+                    <div
                       key={note.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         setMemoriesSubView('notes');
                         setActiveTab('memories');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setMemoriesSubView('notes');
+                          setActiveTab('memories');
+                        }
                       }}
                       style={
                         note.cardColor
                           ? { backgroundColor: note.cardColor }
                           : undefined
                       }
-                      className="space-y-1.5 rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
+                      className="cursor-pointer space-y-1.5 rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition-transform active:scale-[0.98]"
                     >
                       <p className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--aura-accent)]">
                         DE {note.authorName}
@@ -488,7 +556,8 @@ export function CoupleWorkspaceShell({
                       <p className="line-clamp-3 text-xs leading-relaxed text-[var(--ink-primary)]/90">
                         {note.content}
                       </p>
-                    </button>
+                      {note.audioUrl && <VoiceNotePlayer src={note.audioUrl} />}
+                    </div>
                   ))}
                 </div>
               </div>

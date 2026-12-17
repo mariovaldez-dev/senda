@@ -66,6 +66,65 @@ export async function uploadCoupleImage(params: {
   }
 }
 
+/**
+ * Uploads a short voice note blob (<= 5 MB) to Supabase Storage (`couple-media`).
+ */
+export async function uploadCoupleVoiceNote(params: {
+  readonly blob: Blob;
+  readonly coupleSpaceId?: string;
+}): Promise<string> {
+  if (params.blob.size > MAX_UPLOAD_BYTES) {
+    throw new Error('La nota de voz supera los 5 MB permitidos.');
+  }
+
+  const fallbackDataUrl = await blobToDataUrl(params.blob);
+  if (!isSupabaseConfigured() || !params.coupleSpaceId) {
+    return fallbackDataUrl;
+  }
+
+  try {
+    const client = createSupabaseBrowserClient();
+    const { data: authData } = await client.auth.getUser();
+    if (!authData.user) {
+      return fallbackDataUrl;
+    }
+
+    const mime = params.blob.type || 'audio/webm';
+    const ext = mime.includes('mp4') ? 'm4a' : 'webm';
+    const filePath = `${params.coupleSpaceId}/voice-notes/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}.${ext}`;
+
+    const { error: uploadError } = await client.storage
+      .from('couple-media')
+      .upload(filePath, params.blob, {
+        contentType: mime,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      return fallbackDataUrl;
+    }
+
+    const { data: signed } = await client.storage
+      .from('couple-media')
+      .createSignedUrl(filePath, SIGNED_URL_TTL_SECONDS);
+
+    return signed?.signedUrl ?? fallbackDataUrl;
+  } catch {
+    return fallbackDataUrl;
+  }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el audio.'));
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(blob);
+  });
+}
+
 function compressImageToJpeg(
   file: File,
 ): Promise<{ readonly blob: Blob; readonly dataUrl: string }> {

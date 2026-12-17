@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface CustomSelectOption {
   readonly value: string;
@@ -16,8 +17,14 @@ interface CustomSelectProps {
   readonly onChange: (value: string) => void;
 }
 
+interface MenuPosition {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+}
+
 /**
- * Custom Obsidian Aura dropdown select (replaces native browser <select>).
+ * Custom Obsidian Aura dropdown select rendered via Portal to avoid backdrop-blur stacking traps.
  */
 export function CustomSelect({
   label,
@@ -27,9 +34,23 @@ export function CustomSelect({
   onChange,
 }: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLUListElement | null>(null);
 
   const selected = options.find((opt) => opt.value === value);
+
+  const updateMenuPosition = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return;
+    }
+    setMenuPos({
+      top: rect.bottom + 6,
+      left: rect.left,
+      width: rect.width,
+    });
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -37,12 +58,14 @@ export function CustomSelect({
     }
 
     const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        triggerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
       ) {
-        setIsOpen(false);
+        return;
       }
+      setIsOpen(false);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -51,16 +74,34 @@ export function CustomSelect({
       }
     };
 
+    const handleReposition = () => {
+      updateMenuPosition();
+    };
+
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
   }, [isOpen]);
 
+  const handleToggle = () => {
+    if (!isOpen) {
+      updateMenuPosition();
+      setIsOpen(true);
+    } else {
+      setIsOpen(false);
+    }
+  };
+
   return (
-    <div ref={containerRef} className="relative space-y-1">
+    <div className="relative space-y-1">
       {label && (
         <span className="block text-[11px] font-medium text-[var(--ink-secondary)]">
           {label}
@@ -68,10 +109,11 @@ export function CustomSelect({
       )}
 
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={handleToggle}
         className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-left text-sm text-[var(--ink-primary)] transition-colors hover:border-[var(--aura-accent)]/60"
       >
         <span className={selected ? '' : 'text-[var(--ink-muted)]'}>
@@ -86,45 +128,55 @@ export function CustomSelect({
         </span>
       </button>
 
-      {isOpen && (
-        <ul
-          role="listbox"
-          className="absolute right-0 left-0 z-40 mt-1.5 max-h-52 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 p-1.5 shadow-2xl backdrop-blur-2xl"
-        >
-          {options.map((opt) => {
-            const isSelected = opt.value === value;
-            return (
-              <li key={opt.value} role="option" aria-selected={isSelected}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.value);
-                    setIsOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
-                      : 'text-[var(--ink-primary)] hover:bg-[var(--bg-elevated)]'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  {opt.hint && (
-                    <span
-                      className={`text-[10px] ${
-                        isSelected
-                          ? 'text-[var(--cta-ink)]/70'
-                          : 'text-[var(--ink-muted)]'
-                      }`}
-                    >
-                      {opt.hint}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {isOpen &&
+        menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <ul
+            ref={menuRef}
+            role="listbox"
+            style={{
+              top: menuPos.top,
+              left: menuPos.left,
+              width: menuPos.width,
+            }}
+            className="fixed z-[70] max-h-52 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 p-1.5 shadow-2xl backdrop-blur-2xl"
+          >
+            {options.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <li key={opt.value} role="option" aria-selected={isSelected}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange(opt.value);
+                      setIsOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                        : 'text-[var(--ink-primary)] hover:bg-[var(--bg-elevated)]'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {opt.hint && (
+                      <span
+                        className={`text-[10px] ${
+                          isSelected
+                            ? 'text-[var(--cta-ink)]/70'
+                            : 'text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {opt.hint}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }

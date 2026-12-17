@@ -1,6 +1,7 @@
 import type {
   Album3D,
   AuraId,
+  CouplePlan,
   CoupleSpace,
   CoupleSpacePreview,
   CoupleWorkspaceSnapshot,
@@ -10,6 +11,7 @@ import type {
   Memory,
   MusicAppId,
   Note,
+  PlanCategory,
   RelationshipStatus,
   SharedTrack,
   WishCapsule,
@@ -63,7 +65,9 @@ export interface ICoupleWorkspaceRepository {
     readonly content: string;
     readonly isPinned: boolean;
     readonly unlockAt?: string;
+    readonly audioUrl?: string;
   }): Promise<Note>;
+  sendThinkingPulse(): Promise<void>;
   togglePinNote(noteId: string): Promise<void>;
   answerPrompt(promptId: string, answer: string): Promise<DailyPrompt>;
   addMemory(
@@ -86,6 +90,27 @@ export interface ICoupleWorkspaceRepository {
     readonly wishText: string;
     readonly unlockDate: string;
   }): Promise<WishCapsule>;
+  addPlan(input: {
+    readonly title: string;
+    readonly category: PlanCategory;
+  }): Promise<CouplePlan>;
+  togglePlanCompleted(planId: string): Promise<void>;
+  deletePlan(planId: string): Promise<void>;
+  updateMemory(
+    memoryId: string,
+    patch: {
+      readonly title: string;
+      readonly story: string;
+      readonly location?: string;
+      readonly memoryDate: string;
+    },
+  ): Promise<void>;
+  deleteMemory(memoryId: string): Promise<void>;
+  toggleMemoryFavorite(memoryId: string): Promise<boolean>;
+  deleteNote(noteId: string): Promise<void>;
+  reactToNote(noteId: string, reaction: string | null): Promise<void>;
+  deleteImportantDate(dateId: string): Promise<void>;
+  deleteGiftIdea(giftId: string): Promise<void>;
 }
 
 export interface IMusicGateway {

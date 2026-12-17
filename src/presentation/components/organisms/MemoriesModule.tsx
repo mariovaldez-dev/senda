@@ -2,17 +2,19 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import type { CSSProperties } from 'react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   CoupleWorkspaceSnapshot,
-  Memory,
   MemoryTag,
   SharedTrack,
 } from '@/domain/entities';
 import type { MusicSearchResult } from '@/domain/repositories';
 import { ITunesMusicGateway } from '@/infrastructure/music/itunes-music-gateway';
-import { uploadCoupleImage } from '@/infrastructure/supabase/storage-uploader';
+import {
+  uploadCoupleImage,
+  uploadCoupleVoiceNote,
+} from '@/infrastructure/supabase/storage-uploader';
 import type { CoupleWorkspaceActions } from '@/presentation/hooks/useCoupleWorkspace';
 import { BottomSheet } from '@/presentation/components/atoms/BottomSheet';
 import {
@@ -23,6 +25,12 @@ import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
 import { Spinner } from '@/presentation/components/atoms/Spinner';
+import { NoteReactionCard } from '@/presentation/components/molecules/NoteReactionCard';
+import {
+  VoiceNotePlayer,
+  VoiceNoteRecorder,
+} from '@/presentation/components/molecules/VoiceNoteRecorder';
+import { shareMemoryStoryCard } from '@/presentation/lib/share-memory-card';
 import { Folder3DCard } from '@/presentation/components/molecules/Folder3DCard';
 import { TrackPreviewPlayer } from '@/presentation/components/molecules/TrackPreviewPlayer';
 
@@ -32,12 +40,12 @@ const TAG_FILTERS: ReadonlyArray<{
   readonly id: 'all' | MemoryTag;
   readonly label: string;
 }> = [
-  { id: 'all', label: 'Todos' },
-  { id: 'comienzo', label: 'Comienzo' },
-  { id: 'viaje', label: 'Viajes' },
-  { id: 'cotidiano', label: 'Cotidiano' },
-  { id: 'especial', label: 'Especial' },
-];
+    { id: 'all', label: 'Todos' },
+    { id: 'comienzo', label: 'Comienzo' },
+    { id: 'viaje', label: 'Viajes' },
+    { id: 'cotidiano', label: 'Cotidiano' },
+    { id: 'especial', label: 'Especial' },
+  ];
 
 const MEMORY_TAG_OPTIONS: readonly CustomSelectOption[] = [
   { value: 'especial', label: 'Especial' },
@@ -50,23 +58,23 @@ const MOOD_COLORS: ReadonlyArray<{
   readonly hex: string;
   readonly label: string;
 }> = [
-  { hex: '#F2A388', label: 'Durazno' },
-  { hex: '#7C6EF6', label: 'Violeta' },
-  { hex: '#E8B168', label: 'Dorado' },
-  { hex: '#64B5F6', label: 'Cielo' },
-  { hex: '#F48FB1', label: 'Rosa' },
-];
+    { hex: '#F2A388', label: 'Durazno' },
+    { hex: '#7C6EF6', label: 'Violeta' },
+    { hex: '#E8B168', label: 'Dorado' },
+    { hex: '#64B5F6', label: 'Cielo' },
+    { hex: '#F48FB1', label: 'Rosa' },
+  ];
 
 const NOTE_CARD_COLORS: ReadonlyArray<{
   readonly hex: string;
   readonly label: string;
 }> = [
-  { hex: '#211D2E', label: 'Violeta' },
-  { hex: '#2A1E1B', label: 'Durazno' },
-  { hex: '#1B2620', label: 'Salvia' },
-  { hex: '#282218', label: 'Ámbar' },
-  { hex: '#291C24', label: 'Rosa' },
-];
+    { hex: '#211D2E', label: 'Violeta' },
+    { hex: '#2A1E1B', label: 'Durazno' },
+    { hex: '#1B2620', label: 'Salvia' },
+    { hex: '#282218', label: 'Ámbar' },
+    { hex: '#291C24', label: 'Rosa' },
+  ];
 
 interface MemoriesModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
@@ -85,11 +93,30 @@ export function MemoriesModule({
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
   const [subView, setSubView] = useState<SubView>(initialSubView);
   const [tagFilter, setTagFilter] = useState<'all' | MemoryTag>('all');
+  const [placeFilter, setPlaceFilter] = useState<string | null>(null);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
-  const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null);
+  const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
+  const [isEditingMemory, setIsEditingMemory] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editStory, setEditStory] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [isUpdatingMemory, setIsUpdatingMemory] = useState(false);
+  const [isSharingCard, setIsSharingCard] = useState(false);
+  const [showHeartBurst, setShowHeartBurst] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const lastTapRef = useRef<number>(0);
+  const swipeStartXRef = useRef<number | null>(null);
+
+  const selectedMemory = useMemo(
+    () => workspace.memories.find((m) => m.id === selectedMemoryId) ?? null,
+    [selectedMemoryId, workspace.memories],
+  );
 
   // BottomSheets
   const [showActionSheet, setShowActionSheet] = useState(false);
+  const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [showAlbumSheet, setShowAlbumSheet] = useState(false);
   const [showMemorySheet, setShowMemorySheet] = useState(false);
   const [showNoteSheet, setShowNoteSheet] = useState(false);
@@ -125,6 +152,7 @@ export function MemoriesModule({
   const [noteContent, setNoteContent] = useState('');
   const [pinNote, setPinNote] = useState(true);
   const [unlockDate, setUnlockDate] = useState('');
+  const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
 
   // Music search (M4.3)
   const musicGateway = useMemo(() => new ITunesMusicGateway(), []);
@@ -153,13 +181,66 @@ export function MemoriesModule({
     [workspace.albums],
   );
 
+  const placeCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of workspace.memories) {
+      const loc = item.location?.trim();
+      if (loc) {
+        map.set(loc, (map.get(loc) ?? 0) + 1);
+      }
+    }
+    return Array.from(map.entries()).map(([place, count]) => ({
+      place,
+      count,
+    }));
+  }, [workspace.memories]);
+
+  const activeFilterCount =
+    (tagFilter !== 'all' ? 1 : 0) + (placeFilter ? 1 : 0);
+
   const filteredMemories = useMemo(() => {
     return workspace.memories.filter((item) => {
       const matchesTag = tagFilter === 'all' || item.tag === tagFilter;
       const matchesAlbum = !selectedAlbumId || item.albumId === selectedAlbumId;
-      return matchesTag && matchesAlbum;
+      const matchesPlace =
+        !placeFilter || item.location?.trim() === placeFilter;
+      const matchesFav = !onlyFavorites || item.isFavorite;
+      return matchesTag && matchesAlbum && matchesPlace && matchesFav;
     });
-  }, [selectedAlbumId, tagFilter, workspace.memories]);
+  }, [
+    onlyFavorites,
+    placeFilter,
+    selectedAlbumId,
+    tagFilter,
+    workspace.memories,
+  ]);
+
+  const stepSelectedMemory = (delta: -1 | 1) => {
+    if (!selectedMemory || filteredMemories.length <= 1) {
+      return;
+    }
+    const idx = filteredMemories.findIndex((m) => m.id === selectedMemory.id);
+    if (idx === -1) {
+      return;
+    }
+    const nextIdx =
+      (idx + delta + filteredMemories.length) % filteredMemories.length;
+    const next = filteredMemories[nextIdx];
+    if (next) {
+      setIsEditingMemory(false);
+      setConfirmDeleteId(null);
+      setSelectedMemoryId(next.id);
+    }
+  };
+
+  const triggerFavoriteBurst = (memoryId: string) => {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(12);
+    }
+    setShowHeartBurst(true);
+    window.setTimeout(() => setShowHeartBurst(false), 650);
+    void actions.toggleMemoryFavorite(memoryId);
+  };
 
   const selectedAlbum = useMemo(
     () => workspace.albums.find((a) => a.id === selectedAlbumId) ?? null,
@@ -239,21 +320,29 @@ export function MemoriesModule({
   };
 
   const handleCreateNote = async () => {
-    if (!noteContent.trim() || isSavingNote) {
+    if ((!noteContent.trim() && !voiceBlob) || isSavingNote) {
       return;
     }
     setIsSavingNote(true);
     try {
+      const audioUrl = voiceBlob
+        ? await uploadCoupleVoiceNote({
+          blob: voiceBlob,
+          coupleSpaceId: workspace.space.id,
+        })
+        : undefined;
       await actions.addNote({
         title: noteTitle.trim() || undefined,
         cardColor: noteColor,
-        content: noteContent,
+        content: noteContent.trim() || 'Nota de voz',
         isPinned: pinNote,
         unlockAt: unlockDate ? new Date(unlockDate).toISOString() : undefined,
+        audioUrl,
       });
       setNoteTitle('');
       setNoteContent('');
       setUnlockDate('');
+      setVoiceBlob(null);
       setShowNoteSheet(false);
       showToast('✓ Nota guardada');
     } finally {
@@ -350,11 +439,10 @@ export function MemoriesModule({
               key={tab.id}
               type="button"
               onClick={() => setSubView(tab.id)}
-              className={`relative rounded-full py-2 font-medium transition-colors ${
-                active
+              className={`relative rounded-full py-2 font-medium transition-colors ${active
                   ? 'font-semibold text-[var(--cta-ink)]'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
+                }`}
             >
               {active && (
                 <motion.span
@@ -404,7 +492,7 @@ export function MemoriesModule({
                   onClick={() => setShowAlbumSheet(true)}
                   className="rounded-full bg-[var(--cta-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cta-ink)]"
                 >
-                  + Álbum
+                  Crear
                 </button>
               </GlassCard>
             )}
@@ -425,21 +513,56 @@ export function MemoriesModule({
             </div>
           )}
 
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {TAG_FILTERS.map((tag) => (
-              <button
-                key={tag.id}
-                type="button"
-                onClick={() => setTagFilter(tag.id)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  tagFilter === tag.id
-                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
-                    : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]'
+          {/* Compact Filter Bar: Single Filtros button + Favoritos toggle */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFilterSheet(true)}
+              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${activeFilterCount > 0
+                  ? 'border-[var(--aura-accent)]/60 bg-[var(--aura-accent)]/15 text-[var(--ink-primary)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
               >
-                {tag.label}
-              </button>
-            ))}
+                <line x1="4" y1="6" x2="20" y2="6" />
+                <line x1="7" y1="12" x2="17" y2="12" />
+                <line x1="10" y1="18" x2="14" y2="18" />
+              </svg>
+              <span>
+                Filtros{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyFavorites((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${onlyFavorites
+                  ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                  : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]'
+                }`}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill={onlyFavorites ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+              </svg>
+              <span>Favoritos</span>
+            </button>
           </div>
 
           {filteredMemories.length > 0 ? (
@@ -449,7 +572,10 @@ export function MemoriesModule({
                   key={memory.id}
                   type="button"
                   layoutId={`memory-card-${memory.id}`}
-                  onClick={() => setSelectedMemory(memory)}
+                  onClick={() => {
+                    setIsEditingMemory(false);
+                    setSelectedMemoryId(memory.id);
+                  }}
                   style={{ '--stagger': idx } as CSSProperties}
                   whileTap={{ scale: 0.97 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 30 }}
@@ -504,15 +630,13 @@ export function MemoriesModule({
                   NOTE_CARD_COLORS[idx % NOTE_CARD_COLORS.length].hex;
 
                 return (
-                  <div
+                  <NoteReactionCard
                     key={note.id}
-                    style={
-                      {
-                        '--stagger': idx,
-                        backgroundColor: bgTint,
-                      } as CSSProperties
-                    }
-                    className="animate-stagger-item break-inside-avoid space-y-2.5 rounded-[20px] border border-white/10 p-4"
+                    reaction={note.reaction}
+                    disabled={isFutureLocked}
+                    backgroundColor={bgTint}
+                    staggerIndex={idx}
+                    onReact={(next) => actions.reactToNote(note.id, next)}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--aura-accent)]">
@@ -522,13 +646,60 @@ export function MemoriesModule({
                             ? 'Programada'
                             : note.authorName}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void actions.togglePinNote(note.id)}
-                        className="shrink-0 text-[10px] text-[var(--ink-secondary)] hover:text-white"
-                      >
-                        {note.isPinned ? 'Desfijar' : 'Fijar'}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void actions.togglePinNote(note.id)}
+                          className="text-[10px] text-[var(--ink-secondary)] hover:text-white"
+                        >
+                          {note.isPinned ? 'Desfijar' : 'Fijar'}
+                        </button>
+                        {!isFutureLocked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirmDeleteId === note.id) {
+                                setConfirmDeleteId(null);
+                                void actions.deleteNote(note.id);
+                              } else {
+                                setConfirmDeleteId(note.id);
+                                window.setTimeout(
+                                  () =>
+                                    setConfirmDeleteId((prev) =>
+                                      prev === note.id ? null : prev,
+                                    ),
+                                  3000,
+                                );
+                              }
+                            }}
+                            aria-label="Eliminar nota"
+                            className={`flex items-center justify-center rounded-full border transition-colors ${confirmDeleteId === note.id
+                                ? 'border-rose-400 bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white'
+                                : 'h-6 w-6 border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                              }`}
+                          >
+                            {confirmDeleteId === note.id ? (
+                              'Confirmar'
+                            ) : (
+                              <svg
+                                width="11"
+                                height="11"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M3 6h18" />
+                                <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                              </svg>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {note.title && !isFutureLocked && (
@@ -542,7 +713,10 @@ export function MemoriesModule({
                         ? `Se desbloquea el ${note.unlockAt?.slice(0, 10)}`
                         : note.content}
                     </p>
-                  </div>
+                    {note.audioUrl && !isFutureLocked && (
+                      <VoiceNotePlayer src={note.audioUrl} />
+                    )}
+                  </NoteReactionCard>
                 );
               })}
             </div>
@@ -833,11 +1007,10 @@ export function MemoriesModule({
                     type="button"
                     onClick={() => setMemMoodColor(mood.hex)}
                     title={mood.label}
-                    className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                      active
+                    className={`h-7 w-7 rounded-full border-2 transition-transform ${active
                         ? 'scale-110 border-white'
                         : 'border-transparent opacity-70'
-                    }`}
+                      }`}
                     style={{ backgroundColor: mood.hex }}
                   />
                 );
@@ -884,7 +1057,7 @@ export function MemoriesModule({
                 <motion.button
                   type="button"
                   aria-label="Cerrar detalle"
-                  onClick={() => setSelectedMemory(null)}
+                  onClick={() => setSelectedMemoryId(null)}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -897,24 +1070,98 @@ export function MemoriesModule({
                   className="relative z-10 flex h-dvh w-full max-w-[430px] flex-col overflow-y-auto bg-[var(--bg-canvas)] pt-[env(safe-area-inset-top)] pb-[max(2rem,env(safe-area-inset-bottom))] sm:h-[844px] sm:max-h-[92dvh] sm:rounded-[34px] sm:border sm:border-white/15 sm:pt-0"
                 >
                   {/* Top Bar */}
-                  <div className="flex shrink-0 items-center justify-between px-5 py-3">
+                  <div className="flex shrink-0 items-center justify-between gap-2 px-5 py-3">
                     <button
                       type="button"
-                      onClick={() => setSelectedMemory(null)}
+                      onClick={() => setSelectedMemoryId(null)}
                       aria-label="Volver a recuerdos"
                       className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-surface)] text-base text-white transition-transform active:scale-95"
                     >
                       ‹
                     </button>
-                    <span className="rounded-full border border-white/15 bg-[var(--bg-surface)] px-3 py-1 text-[10px] font-medium uppercase tracking-widest text-white">
-                      {selectedMemory.tag}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void actions.toggleMemoryFavorite(selectedMemory.id)
+                        }
+                        aria-label="Marcar como favorito"
+                        className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/15 transition-transform active:scale-95 ${selectedMemory.isFavorite
+                            ? 'bg-[#F2A388]/20 text-[#F2A388]'
+                            : 'bg-[var(--bg-surface)] text-white/75'
+                          }`}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 24 24"
+                          fill={selectedMemory.isFavorite ? 'currentColor' : 'none'}
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSharingCard}
+                        onClick={() => {
+                          setIsSharingCard(true);
+                          void shareMemoryStoryCard(selectedMemory).finally(() =>
+                            setIsSharingCard(false),
+                          );
+                        }}
+                        className="rounded-full border border-white/15 bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
+                      >
+                        {isSharingCard ? 'Creando...' : 'Compartir'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isEditingMemory) {
+                            setEditTitle(selectedMemory.title);
+                            setEditStory(selectedMemory.story);
+                            setEditLocation(selectedMemory.location ?? '');
+                            setEditDate(selectedMemory.memoryDate);
+                          }
+                          setIsEditingMemory((prev) => !prev);
+                        }}
+                        className="rounded-full border border-white/15 bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-medium text-white"
+                      >
+                        {isEditingMemory ? 'Cancelar' : 'Editar'}
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Full Photo without head cropping */}
+                  {/* Full Photo with Double-Tap Favorite + Horizontal Swipe Navigation */}
                   <motion.div
                     layoutId={`memory-photo-${selectedMemory.id}`}
-                    className="relative mx-4 flex max-h-[54dvh] shrink-0 items-center justify-center overflow-hidden rounded-[24px] bg-black"
+                    onPointerDown={(e) => {
+                      swipeStartXRef.current = e.clientX;
+                    }}
+                    onPointerUp={(e) => {
+                      if (swipeStartXRef.current !== null) {
+                        const dx = e.clientX - swipeStartXRef.current;
+                        if (dx < -48) {
+                          stepSelectedMemory(1);
+                        } else if (dx > 48) {
+                          stepSelectedMemory(-1);
+                        }
+                      }
+                      swipeStartXRef.current = null;
+                    }}
+                    onDoubleClick={() => triggerFavoriteBurst(selectedMemory.id)}
+                    onTouchEnd={() => {
+                      const now = Date.now();
+                      if (now - lastTapRef.current < 280) {
+                        triggerFavoriteBurst(selectedMemory.id);
+                      }
+                      lastTapRef.current = now;
+                    }}
+                    className="relative mx-4 flex max-h-[54dvh] shrink-0 touch-pan-y select-none items-center justify-center overflow-hidden rounded-[24px] bg-black"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -922,6 +1169,28 @@ export function MemoriesModule({
                       alt={selectedMemory.title}
                       className="max-h-[54dvh] w-full object-contain"
                     />
+                    <AnimatePresence>
+                      {showHeartBurst && (
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.4 }}
+                          animate={{ opacity: 1, scale: 1.15 }}
+                          exit={{ opacity: 0, scale: 1.4 }}
+                          transition={{ duration: 0.35 }}
+                          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                        >
+                          <svg
+                            width="72"
+                            height="72"
+                            viewBox="0 0 24 24"
+                            fill="#F2A388"
+                            className="drop-shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
+                            aria-hidden="true"
+                          >
+                            <path d="M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2Z" />
+                          </svg>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </motion.div>
 
                   <motion.div
@@ -931,26 +1200,104 @@ export function MemoriesModule({
                     transition={{ delay: 0.08, duration: 0.25 }}
                     className="space-y-4 px-6 pt-5"
                   >
-                    <div>
-                      <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
-                        {selectedMemory.memoryDate}
-                        {selectedMemory.location
-                          ? ` · ${selectedMemory.location}`
-                          : ''}
-                      </p>
-                      <h2 className="mt-1 text-3xl font-bold tracking-tight">
-                        {selectedMemory.title}
-                      </h2>
-                    </div>
+                    {!isEditingMemory ? (
+                      <>
+                        <div>
+                          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+                            {selectedMemory.memoryDate}
+                            {selectedMemory.location
+                              ? ` · ${selectedMemory.location}`
+                              : ''}
+                            {` · ${selectedMemory.tag}`}
+                          </p>
+                          <h2 className="mt-1 text-3xl font-bold tracking-tight">
+                            {selectedMemory.title}
+                          </h2>
+                        </div>
 
-                    <div className="space-y-1.5">
-                      <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-                        HISTORIA GUARDADA
-                      </p>
-                      <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
-                        {selectedMemory.story}
-                      </p>
-                    </div>
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
+                            HISTORIA GUARDADA
+                          </p>
+                          <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+                            {selectedMemory.story}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-3">
+                        <input
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          placeholder="Título del recuerdo"
+                          className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-semibold outline-none"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="date"
+                            value={editDate}
+                            onChange={(e) => setEditDate(e.target.value)}
+                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={editLocation}
+                            onChange={(e) => setEditLocation(e.target.value)}
+                            placeholder="Lugar (opcional)"
+                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs outline-none"
+                          />
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={editStory}
+                          onChange={(e) => setEditStory(e.target.value)}
+                          placeholder="Historia del recuerdo..."
+                          className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-sm outline-none"
+                        />
+                        <div className="flex gap-2">
+                          <PillButton
+                            fullWidth
+                            disabled={!editTitle.trim() || isUpdatingMemory}
+                            onClick={() => {
+                              setIsUpdatingMemory(true);
+                              void actions
+                                .updateMemory(selectedMemory.id, {
+                                  title: editTitle,
+                                  story: editStory,
+                                  location: editLocation || undefined,
+                                  memoryDate: editDate,
+                                })
+                                .then(() => setIsEditingMemory(false))
+                                .finally(() => setIsUpdatingMemory(false));
+                            }}
+                          >
+                            {isUpdatingMemory ? 'Guardando...' : 'Guardar cambios'}
+                          </PillButton>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirmDeleteId === selectedMemory.id) {
+                                const id = selectedMemory.id;
+                                setConfirmDeleteId(null);
+                                setSelectedMemoryId(null);
+                                void actions.deleteMemory(id);
+                              } else {
+                                setConfirmDeleteId(selectedMemory.id);
+                              }
+                            }}
+                            className={`shrink-0 rounded-full border px-4 py-2.5 text-xs font-semibold transition-colors ${confirmDeleteId === selectedMemory.id
+                                ? 'border-rose-400 bg-rose-500 text-white'
+                                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                              }`}
+                          >
+                            {confirmDeleteId === selectedMemory.id
+                              ? '¿Confirmar?'
+                              : 'Eliminar'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </motion.div>
                 </motion.div>
               </div>
@@ -987,11 +1334,10 @@ export function MemoriesModule({
                     type="button"
                     onClick={() => setNoteColor(swatch.hex)}
                     title={swatch.label}
-                    className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                      active
+                    className={`h-7 w-7 rounded-full border-2 transition-transform ${active
                         ? 'scale-110 border-white'
                         : 'border-white/15 opacity-75'
-                    }`}
+                      }`}
                     style={{ backgroundColor: swatch.hex }}
                   />
                 );
@@ -1006,6 +1352,8 @@ export function MemoriesModule({
             placeholder="Escribe tu nota, lista o carta..."
             className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-sm leading-relaxed outline-none"
           />
+
+          <VoiceNoteRecorder onRecorded={setVoiceBlob} />
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <label className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
@@ -1027,7 +1375,7 @@ export function MemoriesModule({
 
           <PillButton
             fullWidth
-            disabled={!noteContent.trim() || isSavingNote}
+            disabled={(!noteContent.trim() && !voiceBlob) || isSavingNote}
             onClick={() => void handleCreateNote()}
           >
             {isSavingNote ? (
@@ -1038,6 +1386,91 @@ export function MemoriesModule({
               'Guardar nota'
             )}
           </PillButton>
+        </div>
+      </BottomSheet>
+
+      {/* BottomSheet: Filters (Category + Pasaporte de Lugares) */}
+      <BottomSheet
+        isOpen={showFilterSheet}
+        title="Filtrar recuerdos"
+        onClose={() => setShowFilterSheet(false)}
+      >
+        <div className="space-y-5">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-[var(--ink-secondary)]">
+              Categoría
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {TAG_FILTERS.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={() => setTagFilter(tag.id)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${tagFilter === tag.id
+                      ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)]'
+                    }`}
+                >
+                  {tag.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {placeCounts.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[var(--ink-secondary)]">
+                Pasaporte de lugares ({placeCounts.length})
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPlaceFilter(null)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${placeFilter === null
+                      ? 'bg-white/20 text-white'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)]'
+                    }`}
+                >
+                  Todos los lugares
+                </button>
+                {placeCounts.map((entry) => (
+                  <button
+                    key={entry.place}
+                    type="button"
+                    onClick={() =>
+                      setPlaceFilter((prev) =>
+                        prev === entry.place ? null : entry.place,
+                      )
+                    }
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${placeFilter === entry.place
+                        ? 'bg-[#F2A388] font-semibold text-black'
+                        : 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)]'
+                      }`}
+                  >
+                    {entry.place} · {entry.count}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex gap-2 pt-1">
+            {activeFilterCount > 0 && (
+              <PillButton
+                variant="glass"
+                onClick={() => {
+                  setTagFilter('all');
+                  setPlaceFilter(null);
+                  setOnlyFavorites(false);
+                }}
+              >
+                Limpiar
+              </PillButton>
+            )}
+            <PillButton fullWidth onClick={() => setShowFilterSheet(false)}>
+              Ver resultados ({filteredMemories.length})
+            </PillButton>
+          </div>
         </div>
       </BottomSheet>
     </section>

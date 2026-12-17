@@ -10,6 +10,7 @@ import type {
   ImportantDate,
   Memory,
   MusicAppId,
+  PlanCategory,
   SharedTrack,
 } from '@/domain/entities';
 import type {
@@ -49,7 +50,9 @@ export interface CoupleWorkspaceActions {
     readonly content: string;
     readonly isPinned: boolean;
     readonly unlockAt?: string;
+    readonly audioUrl?: string;
   }) => Promise<void>;
+  readonly sendThinkingPulse: () => Promise<void>;
   readonly togglePinNote: (noteId: string) => Promise<void>;
   readonly answerPrompt: (promptId: string, answer: string) => Promise<void>;
   readonly addMemory: (
@@ -75,6 +78,27 @@ export interface CoupleWorkspaceActions {
     readonly wishText: string;
     readonly unlockDate: string;
   }) => Promise<void>;
+  readonly addPlan: (input: {
+    readonly title: string;
+    readonly category: PlanCategory;
+  }) => Promise<void>;
+  readonly togglePlanCompleted: (planId: string) => Promise<void>;
+  readonly deletePlan: (planId: string) => Promise<void>;
+  readonly updateMemory: (
+    memoryId: string,
+    patch: {
+      readonly title: string;
+      readonly story: string;
+      readonly location?: string;
+      readonly memoryDate: string;
+    },
+  ) => Promise<void>;
+  readonly deleteMemory: (memoryId: string) => Promise<void>;
+  readonly toggleMemoryFavorite: (memoryId: string) => Promise<void>;
+  readonly deleteNote: (noteId: string) => Promise<void>;
+  readonly reactToNote: (noteId: string, reaction: string | null) => Promise<void>;
+  readonly deleteImportantDate: (dateId: string) => Promise<void>;
+  readonly deleteGiftIdea: (giftId: string) => Promise<void>;
 }
 
 /**
@@ -205,6 +229,17 @@ export function useCoupleWorkspace(): {
     }
 
     const client = createSupabaseBrowserClient();
+    let syncTimer: number | null = null;
+    const scheduleSync = () => {
+      if (syncTimer !== null) {
+        window.clearTimeout(syncTimer);
+      }
+      syncTimer = window.setTimeout(() => {
+        syncTimer = null;
+        void syncWorkspace();
+      }, 250);
+    };
+
     const channel = client
       .channel(`space-sync-${spaceId}`)
       .on(
@@ -214,13 +249,24 @@ export function useCoupleWorkspace(): {
           schema: 'public',
           filter: `couple_space_id=eq.${spaceId}`,
         },
-        () => {
-          void syncWorkspace();
+        scheduleSync,
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'couple_spaces',
+          filter: `id=eq.${spaceId}`,
         },
+        scheduleSync,
       )
       .subscribe();
 
     return () => {
+      if (syncTimer !== null) {
+        window.clearTimeout(syncTimer);
+      }
       void client.removeChannel(channel);
     };
   }, [authUser, supabaseReady, syncWorkspace, workspace?.space.id]);
@@ -238,6 +284,8 @@ export function useCoupleWorkspace(): {
     },
     [authUser, supabaseReady],
   );
+
+  const senderName = workspace?.profile.displayName ?? 'Tu pareja';
 
   const actions = useMemo<CoupleWorkspaceActions>(
     () => ({
@@ -346,10 +394,20 @@ export function useCoupleWorkspace(): {
         await syncWorkspace();
         notifyPartner(
           'Nueva nota en Senda',
-          input.isPinned
-            ? 'Tu pareja fijó una nota en Inicio.'
-            : 'Tu pareja dejó una nueva nota para ti.',
+          input.audioUrl
+            ? 'Tu pareja te envió una nota de voz.'
+            : input.isPinned
+              ? 'Tu pareja fijó una nota en Inicio.'
+              : 'Tu pareja dejó una nueva nota para ti.',
         );
+      },
+      sendThinkingPulse: async () => {
+        if (!repository) {
+          return;
+        }
+        await repository.sendThinkingPulse();
+        await syncWorkspace();
+        notifyPartner('Pensando en ti', `${senderName} pensó en ti.`);
       },
       togglePinNote: async (noteId) => {
         if (!repository) {
@@ -423,8 +481,85 @@ export function useCoupleWorkspace(): {
         await repository.addWishCapsule(input);
         await syncWorkspace();
       },
+      addPlan: async (input) => {
+        if (!repository) {
+          return;
+        }
+        await repository.addPlan(input);
+        await syncWorkspace();
+        notifyPartner('Nuevo plan en Senda', input.title.trim());
+      },
+      togglePlanCompleted: async (planId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.togglePlanCompleted(planId);
+        await syncWorkspace();
+      },
+      deletePlan: async (planId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deletePlan(planId);
+        await syncWorkspace();
+      },
+      updateMemory: async (memoryId, patch) => {
+        if (!repository) {
+          return;
+        }
+        await repository.updateMemory(memoryId, patch);
+        await syncWorkspace();
+      },
+      deleteMemory: async (memoryId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteMemory(memoryId);
+        await syncWorkspace();
+      },
+      toggleMemoryFavorite: async (memoryId) => {
+        if (!repository) {
+          return;
+        }
+        const isFav = await repository.toggleMemoryFavorite(memoryId);
+        await syncWorkspace();
+        if (isFav) {
+          notifyPartner('Recuerdo favorito', `${senderName} marcó un recuerdo como favorito.`);
+        }
+      },
+      deleteNote: async (noteId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteNote(noteId);
+        await syncWorkspace();
+      },
+      reactToNote: async (noteId, reaction) => {
+        if (!repository) {
+          return;
+        }
+        await repository.reactToNote(noteId, reaction);
+        await syncWorkspace();
+        if (reaction) {
+          notifyPartner('Reacción en Senda', `${senderName} reaccionó a tu nota: ${reaction}`);
+        }
+      },
+      deleteImportantDate: async (dateId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteImportantDate(dateId);
+        await syncWorkspace();
+      },
+      deleteGiftIdea: async (giftId) => {
+        if (!repository) {
+          return;
+        }
+        await repository.deleteGiftIdea(giftId);
+        await syncWorkspace();
+      },
     }),
-    [notifyPartner, repository, supabaseReady, syncWorkspace],
+    [notifyPartner, repository, senderName, supabaseReady, syncWorkspace],
   );
 
   return {

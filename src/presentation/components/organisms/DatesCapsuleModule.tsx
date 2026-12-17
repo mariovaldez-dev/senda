@@ -17,6 +17,7 @@ import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
 import { PillButton } from '@/presentation/components/atoms/PillButton';
 import { Spinner } from '@/presentation/components/atoms/Spinner';
+import { CouplePlansSection } from '@/presentation/components/molecules/CouplePlansSection';
 
 const DATE_CATEGORY_OPTIONS: readonly CustomSelectOption[] = [
   { value: 'date', label: 'Cita especial' },
@@ -38,6 +39,7 @@ export function DatesCapsuleModule({
   workspace,
   actions,
 }: DatesCapsuleModuleProps) {
+  const [sectionTab, setSectionTab] = useState<'dates' | 'plans'>('dates');
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [showGiftSheet, setShowGiftSheet] = useState(false);
@@ -120,17 +122,58 @@ export function DatesCapsuleModule({
   return (
     <section className="animate-chapter-enter space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold tracking-tight">Fechas y Regalos</h2>
+        <h2 className="text-3xl font-bold tracking-tight">
+          {sectionTab === 'dates' ? 'Fechas y Regalos' : 'Planes y Ruleta'}
+        </h2>
 
+        {sectionTab === 'dates' && (
+          <button
+            type="button"
+            onClick={() => setShowActionSheet(true)}
+            aria-label="Agregar fecha o regalo"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+          >
+            +
+          </button>
+        )}
+      </div>
+
+      {/* Segmented Switch: Fechas y Regalos | Planes y Ruleta */}
+      <div className="grid grid-cols-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
         <button
           type="button"
-          onClick={() => setShowActionSheet(true)}
-          aria-label="Agregar fecha o regalo"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-lg font-semibold text-[var(--cta-ink)] shadow-lg transition-transform active:scale-95"
+          onClick={() => setSectionTab('dates')}
+          className={`rounded-full py-2 font-medium transition-colors ${
+            sectionTab === 'dates'
+              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+              : 'text-[var(--ink-secondary)]'
+          }`}
         >
-          +
+          Fechas y Regalos
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('plans')}
+          className={`rounded-full py-2 font-medium transition-colors ${
+            sectionTab === 'plans'
+              ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+              : 'text-[var(--ink-secondary)]'
+          }`}
+        >
+          Planes y Ruleta
         </button>
       </div>
+
+      {sectionTab === 'plans' && (
+        <CouplePlansSection
+          coupleSpaceId={workspace.space.id}
+          plans={workspace.plans ?? []}
+          actions={actions}
+        />
+      )}
+
+      {sectionTab === 'dates' && (
+        <>
 
       {toastMessage && (
         <div className="animate-chapter-enter rounded-full border border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-center text-xs font-medium text-emerald-300">
@@ -298,9 +341,33 @@ export function DatesCapsuleModule({
                     </p>
                   )}
                 </div>
-                <span className="shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[10px] text-[var(--ink-secondary)]">
-                  {gift.isSecret ? 'Sorpresa · Privada' : 'Compartida'}
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[10px] text-[var(--ink-secondary)]">
+                    {gift.isSecret ? 'Sorpresa · Privada' : 'Compartida'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void actions.deleteGiftIdea(gift.id)}
+                    aria-label={`Eliminar ${gift.title}`}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-rose-500/25 bg-rose-500/10 text-rose-300 transition-colors hover:bg-rose-500/20"
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                    </svg>
+                  </button>
+                </div>
               </GlassCard>
             ))}
           </div>
@@ -310,6 +377,8 @@ export function DatesCapsuleModule({
           </GlassCard>
         )}
       </div>
+        </>
+      )}
 
       <BottomSheet
         isOpen={showActionSheet}
@@ -447,15 +516,28 @@ export function DatesCapsuleModule({
               </span>
             </div>
 
-            <PillButton
-              fullWidth
-              onClick={() => {
-                setSelectedDate(null);
-                setShowGiftSheet(true);
-              }}
-            >
-              Agregar idea de regalo
-            </PillButton>
+            <div className="flex gap-2">
+              <PillButton
+                fullWidth
+                onClick={() => {
+                  setSelectedDate(null);
+                  setShowGiftSheet(true);
+                }}
+              >
+                Agregar idea de regalo
+              </PillButton>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = selectedDate.id;
+                  setSelectedDate(null);
+                  void actions.deleteImportantDate(id);
+                }}
+                className="shrink-0 rounded-full border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-300"
+              >
+                Eliminar
+              </button>
+            </div>
           </div>
         )}
       </BottomSheet>
