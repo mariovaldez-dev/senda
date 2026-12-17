@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import type { CSSProperties } from 'react';
 import { useMemo, useState } from 'react';
-import { isMemoryInUnlockedRecap } from '@/application/couple-use-cases';
+import { createPortal } from 'react-dom';
 import type {
   CoupleWorkspaceSnapshot,
   Memory,
@@ -72,7 +72,6 @@ interface MemoriesModuleProps {
   readonly workspace: CoupleWorkspaceSnapshot;
   readonly actions: CoupleWorkspaceActions;
   readonly initialSubView?: SubView;
-  readonly onOpenWrappedAtFan: () => void;
 }
 
 /**
@@ -82,7 +81,6 @@ export function MemoriesModule({
   workspace,
   actions,
   initialSubView = 'memories',
-  onOpenWrappedAtFan,
 }: MemoriesModuleProps) {
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
   const [subView, setSubView] = useState<SubView>(initialSubView);
@@ -877,95 +875,89 @@ export function MemoriesModule({
       </BottomSheet>
 
       {/* Gallery: Objects Shared-Element Detail View */}
-      <AnimatePresence>
-        {selectedMemory && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4">
-            <motion.button
-              type="button"
-              aria-label="Cerrar detalle"
-              onClick={() => setSelectedMemory(null)}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/85 backdrop-blur-md"
-            />
-
-            <motion.div
-              layoutId={`memory-card-${selectedMemory.id}`}
-              transition={{ type: 'spring', stiffness: 340, damping: 32 }}
-              className="relative z-10 flex h-dvh w-full max-w-[430px] flex-col justify-between overflow-hidden bg-[var(--bg-canvas)] pb-8 sm:h-[844px] sm:max-h-[92dvh] sm:rounded-[34px] sm:border sm:border-white/15"
-            >
-              <motion.div
-                layoutId={`memory-photo-${selectedMemory.id}`}
-                className="relative h-[52vh] w-full shrink-0 overflow-hidden"
-              >
-                <MediaImage
-                  src={selectedMemory.photoUrl}
-                  alt={selectedMemory.title}
+      {/* Memory Detail Modal via Portal so it sits above Bottom Dock & respects iOS Safe Areas */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {selectedMemory && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4">
+                <motion.button
+                  type="button"
+                  aria-label="Cerrar detalle"
+                  onClick={() => setSelectedMemory(null)}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="absolute inset-0 bg-black/90 backdrop-blur-md"
                 />
-                <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-[var(--bg-canvas)]" />
 
-                <div className="absolute inset-x-0 top-10 flex items-center justify-between px-5">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMemory(null)}
-                    aria-label="Volver a recuerdos"
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/45 text-sm text-white backdrop-blur-md"
-                  >
-                    ‹
-                  </button>
-                  <span className="rounded-full border border-white/15 bg-black/45 px-3 py-1 text-[10px] font-medium uppercase tracking-widest text-white backdrop-blur-md">
-                    {selectedMemory.tag}
-                  </span>
-                </div>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ delay: 0.08, duration: 0.25 }}
-                className="flex-1 space-y-4 overflow-y-auto px-6 pt-2"
-              >
-                <div>
-                  <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
-                    {selectedMemory.memoryDate}
-                    {selectedMemory.location
-                      ? ` · ${selectedMemory.location}`
-                      : ''}
-                  </p>
-                  <h2 className="mt-1 text-3xl font-bold tracking-tight">
-                    {selectedMemory.title}
-                  </h2>
-                </div>
-
-                <div className="space-y-1.5">
-                  <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
-                    HISTORIA GUARDADA
-                  </p>
-                  <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
-                    {selectedMemory.story}
-                  </p>
-                </div>
-
-                {isMemoryInUnlockedRecap(selectedMemory.memoryDate) && (
-                  <div className="pt-2">
-                    <PillButton
-                      fullWidth
-                      onClick={() => {
-                        setSelectedMemory(null);
-                        onOpenWrappedAtFan();
-                      }}
+                <motion.div
+                  layoutId={`memory-card-${selectedMemory.id}`}
+                  transition={{ type: 'spring', stiffness: 340, damping: 32 }}
+                  className="relative z-10 flex h-dvh w-full max-w-[430px] flex-col overflow-y-auto bg-[var(--bg-canvas)] pt-[env(safe-area-inset-top)] pb-[max(2rem,env(safe-area-inset-bottom))] sm:h-[844px] sm:max-h-[92dvh] sm:rounded-[34px] sm:border sm:border-white/15 sm:pt-0"
+                >
+                  {/* Top Bar */}
+                  <div className="flex shrink-0 items-center justify-between px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemory(null)}
+                      aria-label="Volver a recuerdos"
+                      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-surface)] text-base text-white transition-transform active:scale-95"
                     >
-                      ▶ Ver en su resumen
-                    </PillButton>
+                      ‹
+                    </button>
+                    <span className="rounded-full border border-white/15 bg-[var(--bg-surface)] px-3 py-1 text-[10px] font-medium uppercase tracking-widest text-white">
+                      {selectedMemory.tag}
+                    </span>
                   </div>
-                )}
-              </motion.div>
-            </motion.div>
-          </div>
+
+                  {/* Full Photo without head cropping */}
+                  <motion.div
+                    layoutId={`memory-photo-${selectedMemory.id}`}
+                    className="relative mx-4 flex max-h-[54dvh] shrink-0 items-center justify-center overflow-hidden rounded-[24px] bg-black"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={selectedMemory.photoUrl}
+                      alt={selectedMemory.title}
+                      className="max-h-[54dvh] w-full object-contain"
+                    />
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ delay: 0.08, duration: 0.25 }}
+                    className="space-y-4 px-6 pt-5"
+                  >
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--ink-secondary)]">
+                        {selectedMemory.memoryDate}
+                        {selectedMemory.location
+                          ? ` · ${selectedMemory.location}`
+                          : ''}
+                      </p>
+                      <h2 className="mt-1 text-3xl font-bold tracking-tight">
+                        {selectedMemory.title}
+                      </h2>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--ink-secondary)]">
+                        HISTORIA GUARDADA
+                      </p>
+                      <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+                        {selectedMemory.story}
+                      </p>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
       {/* BottomSheet: Rich Note Editor */}
       <BottomSheet
         isOpen={showNoteSheet}

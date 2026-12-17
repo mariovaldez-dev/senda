@@ -266,6 +266,17 @@ export function AccountProfileSheet({
             {pwa.pushError && (
               <p className="text-xs text-rose-400">{pwa.pushError}</p>
             )}
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="flex w-full items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-left text-sm font-medium text-[var(--ink-primary)]"
+            >
+              <span>Buscar actualizaciones</span>
+              <span className="text-xs text-[var(--ink-secondary)]">
+                Recargar app
+              </span>
+            </button>
           </div>
 
           {/* Privacy & Session Actions */}

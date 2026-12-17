@@ -29,6 +29,7 @@ export interface AuthUserSummary {
 export interface CoupleWorkspaceActions {
   readonly signInWithGoogle: () => Promise<void>;
   readonly signOut: () => Promise<void>;
+  readonly refreshWorkspace: () => Promise<void>;
   readonly deleteAccount: () => Promise<void>;
   readonly previewSpaceByCode: (
     code: string,
@@ -251,6 +252,9 @@ export function useCoupleWorkspace(): {
             redirectTo: `${window.location.origin}/auth/callback`,
           },
         });
+      },
+      refreshWorkspace: async () => {
+        await syncWorkspace();
       },
       signOut: async () => {
         if (supabaseReady) {

@@ -13,6 +13,7 @@ import { AuraMeshBackdrop } from '@/presentation/components/atoms/AuraMeshBackdr
 import { BottomSheet } from '@/presentation/components/atoms/BottomSheet';
 import { GlassCard } from '@/presentation/components/atoms/GlassCard';
 import { MediaImage } from '@/presentation/components/atoms/MediaImage';
+import { PullToRefresh } from '@/presentation/components/atoms/PullToRefresh';
 import { SendaLogo } from '@/presentation/components/atoms/SendaLogo';
 import { CoupleTimelineCard } from '@/presentation/components/molecules/CoupleTimelineCard';
 import { Folder3DCard } from '@/presentation/components/molecules/Folder3DCard';
@@ -100,7 +101,7 @@ export function CoupleWorkspaceShell({
           workspace.memories[0]?.photoUrl ??
           workspace.space.coverPhotoUrl ??
           '/images/recap-hero.jpg',
-        ctaLabel: '▶ Ver resumen del mes',
+        ctaLabel: 'Ver resumen del mes →',
         onAction: () => {
           setWrappedScope({
             kind: 'monthly',
@@ -122,7 +123,7 @@ export function CoupleWorkspaceShell({
             workspace.space.coverPhotoUrl ??
             workspace.memories[0]?.photoUrl ??
             '/images/recap-hero.jpg',
-          ctaLabel: '▶ Abrir Recap Anual',
+          ctaLabel: 'Abrir Recap Anual →',
           onAction: () => {
             setWrappedScope({ kind: 'annual', year: now.getFullYear() });
             setWrappedChapter(0);
@@ -187,7 +188,8 @@ export function CoupleWorkspaceShell({
     <main className="relative mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-[var(--bg-canvas)] pb-28">
       <AuraMeshBackdrop variant="bottom" />
 
-      <div className="relative z-10 flex-1 space-y-6 px-5 pt-10">
+      <PullToRefresh onRefresh={actions.refreshWorkspace}>
+        <div className="relative z-10 flex-1 space-y-6 px-5 pt-10">
         {activeTab === 'home' && (
           <header className="space-y-4">
             <div className="flex items-center justify-between">
@@ -625,7 +627,6 @@ export function CoupleWorkspaceShell({
             workspace={workspace}
             actions={actions}
             initialSubView={memoriesSubView}
-            onOpenWrappedAtFan={() => setWrappedChapter(3)}
           />
         )}
 
@@ -640,7 +641,8 @@ export function CoupleWorkspaceShell({
             onOpenAccountSheet={() => setShowAccountSheet(true)}
           />
         )}
-      </div>
+        </div>
+      </PullToRefresh>
 
       {/* Glassmorphism Bottom Dock (estilo Stitch con iconos vectoriales) */}
       <nav

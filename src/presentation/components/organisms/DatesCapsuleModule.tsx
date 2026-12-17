@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { calculateCountdownDays } from '@/application/couple-use-cases';
 import type {
   CoupleWorkspaceSnapshot,
+  ImportantDate,
   ImportantDateCategory,
 } from '@/domain/entities';
 import type { CoupleWorkspaceActions } from '@/presentation/hooks/useCoupleWorkspace';
@@ -40,6 +41,7 @@ export function DatesCapsuleModule({
   const [showActionSheet, setShowActionSheet] = useState(false);
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [showGiftSheet, setShowGiftSheet] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<ImportantDate | null>(null);
 
   // New important date
   const [dateTitle, setDateTitle] = useState('');
@@ -210,9 +212,11 @@ export function DatesCapsuleModule({
         {sortedDates.slice(1).length > 0 ? (
           <GlassCard className="divide-y divide-[var(--border-subtle)] overflow-hidden">
             {sortedDates.slice(1).map((item) => (
-              <div
+              <button
                 key={item.id}
-                className="flex items-center justify-between px-4 py-3.5"
+                type="button"
+                onClick={() => setSelectedDate(item)}
+                className="flex w-full items-center justify-between px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] active:bg-white/[0.05]"
               >
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--aura-accent)]">
@@ -243,7 +247,7 @@ export function DatesCapsuleModule({
                 <span className="text-sm text-[var(--ink-muted)]" aria-hidden="true">
                   ›
                 </span>
-              </div>
+              </button>
             ))}
           </GlassCard>
         ) : (
@@ -418,6 +422,42 @@ export function DatesCapsuleModule({
             )}
           </PillButton>
         </div>
+      </BottomSheet>
+
+      <BottomSheet
+        isOpen={Boolean(selectedDate)}
+        title={selectedDate?.title ?? 'Fecha especial'}
+        onClose={() => setSelectedDate(null)}
+      >
+        {selectedDate && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-2xl bg-[var(--bg-elevated)] px-4 py-3.5">
+              <div>
+                <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--aura-accent)]">
+                  {DATE_CATEGORY_OPTIONS.find(
+                    (opt) => opt.value === selectedDate.category,
+                  )?.label ?? 'Hito'}
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-[var(--ink-primary)]">
+                  {selectedDate.targetDate}
+                </p>
+              </div>
+              <span className="rounded-full bg-[var(--cta-bg)] px-3 py-1 text-xs font-bold tabular-nums text-[var(--cta-ink)]">
+                Faltan {calculateCountdownDays(selectedDate.targetDate)} días
+              </span>
+            </div>
+
+            <PillButton
+              fullWidth
+              onClick={() => {
+                setSelectedDate(null);
+                setShowGiftSheet(true);
+              }}
+            >
+              Agregar idea de regalo
+            </PillButton>
+          </div>
+        )}
       </BottomSheet>
     </section>
   );

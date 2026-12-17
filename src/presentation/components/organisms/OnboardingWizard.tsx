@@ -269,6 +269,33 @@ export function OnboardingWizard({
           )}
         </div>
 
+        {(stage === 'step1' || stage === 'join') && (
+          <div className="grid grid-cols-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setStage('step1')}
+              className={`rounded-full py-2 font-medium transition-colors ${
+                stage === 'step1'
+                  ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              Crear espacio
+            </button>
+            <button
+              type="button"
+              onClick={() => setStage('join')}
+              className={`rounded-full py-2 font-medium transition-colors ${
+                stage === 'join'
+                  ? 'bg-[var(--cta-bg)] font-semibold text-[var(--cta-ink)]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              Unirme con código
+            </button>
+          </div>
+        )}
+
         {stage === 'step1' && (
           <section className="animate-chapter-enter space-y-5">
             <div className="space-y-1.5">
@@ -281,34 +308,25 @@ export function OnboardingWizard({
             </div>
 
             <GlassCard className="space-y-4 p-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-elevated)] text-lg font-semibold text-[var(--aura-accent)]">
-                    {authUser?.avatarUrl ? (
-                      <MediaImage
-                        src={authUser.avatarUrl}
-                        alt={displayName || 'Avatar'}
-                      />
-                    ) : displayName ? (
-                      displayName.slice(0, 1).toUpperCase()
-                    ) : (
-                      '♥'
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold">Perfil personal</p>
-                    <p className="text-xs text-[var(--ink-secondary)]">
-                      {authUser ? authUser.email : 'Listo para Google Auth'}
-                    </p>
-                  </div>
+              <div className="flex items-center gap-3">
+                <div className="relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-elevated)] text-lg font-semibold text-[var(--aura-accent)]">
+                  {authUser?.avatarUrl ? (
+                    <MediaImage
+                      src={authUser.avatarUrl}
+                      alt={displayName || 'Avatar'}
+                    />
+                  ) : displayName ? (
+                    displayName.slice(0, 1).toUpperCase()
+                  ) : (
+                    'S'
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStage('join')}
-                  className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--aura-accent)]"
-                >
-                  ¿Tengo código?
-                </button>
+                <div>
+                  <p className="text-sm font-semibold">Perfil personal</p>
+                  <p className="text-xs text-[var(--ink-secondary)]">
+                    {authUser ? authUser.email : 'Listo para Google Auth'}
+                  </p>
+                </div>
               </div>
 
               <label className="block space-y-1.5">

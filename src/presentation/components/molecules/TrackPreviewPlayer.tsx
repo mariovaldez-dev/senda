@@ -65,9 +65,25 @@ export function TrackPreviewPlayer({
       )}
 
       <div className="flex items-center gap-3.5">
-        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-          {track.artworkUrl && (
+        <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]">
+          {track.artworkUrl ? (
             <MediaImage src={track.artworkUrl} alt={track.trackName} />
+          ) : (
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
           )}
         </div>
 
@@ -87,10 +103,32 @@ export function TrackPreviewPlayer({
           <button
             type="button"
             onClick={() => void togglePlayback()}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--cta-bg)] text-xs font-bold text-[var(--cta-ink)] transition-transform active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] transition-transform active:scale-95"
             aria-label={isPlaying ? 'Pausar preview' : 'Reproducir 30s'}
           >
-            {isPlaying ? '❚❚' : '▶'}
+            {isPlaying ? (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+              </svg>
+            ) : (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                className="translate-x-[1px]"
+                aria-hidden="true"
+              >
+                <path d="M7 4.5v15l12-7.5-12-7.5z" />
+              </svg>
+            )}
           </button>
         ) : (
           <span className="rounded-full border border-[var(--border-subtle)] px-2.5 py-1 text-[10px] text-[var(--ink-muted)]">

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { AppUpdateWatcher } from '@/presentation/components/atoms/AppUpdateWatcher';
 import { MotionProvider } from '@/presentation/components/atoms/MotionProvider';
 import { SendaSplashScreen } from '@/presentation/components/organisms/SendaSplashScreen';
 import './globals.css';
@@ -42,6 +43,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: 'cover',
   themeColor: '#000000',
 };
 
@@ -54,6 +56,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
     >
       <body className="min-h-full bg-[var(--bg-canvas)] text-[var(--ink-primary)] font-sans selection:bg-[var(--aura-accent)]/30">
         <MotionProvider>
+          <AppUpdateWatcher />
           <SendaSplashScreen />
           {children}
         </MotionProvider>
